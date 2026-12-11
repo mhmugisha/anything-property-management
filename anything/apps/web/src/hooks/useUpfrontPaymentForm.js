@@ -7,8 +7,9 @@ export function useUpfrontPaymentForm(defaultDate, allTenants = []) {
   const [propertyOptions, setPropertyOptions] = useState([]);
   const [mustChooseProperty, setMustChooseProperty] = useState(false);
   const [tenantId, setTenantId] = useState("");
-  const [tenantSearch, setTenantSearch] = useState("");
-  const [showTenantDropdown, setShowTenantDropdown] = useState(false);
+  // Full record of the chosen tenant (from the picker), used when the
+  // tenant came from a server search and is not in allTenants.
+  const [tenantRecord, setTenantRecord] = useState(null);
   const [paymentDate, setPaymentDate] = useState(defaultDate);
   const [amount, setAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("MTN MoMo");
@@ -19,9 +20,14 @@ export function useUpfrontPaymentForm(defaultDate, allTenants = []) {
   // If they have active leases at more than one property, the user must
   // choose (credit is scoped per property and never crosses properties).
   useEffect(() => {
+    const fromRecord =
+      tenantRecord && String(tenantRecord.id) === String(tenantId)
+        ? tenantRecord
+        : null;
     const tenant =
-      tenantId && allTenants.length > 0
-        ? allTenants.find((t) => String(t.id) === String(tenantId))
+      tenantId && (allTenants.length > 0 || fromRecord)
+        ? allTenants.find((t) => String(t.id) === String(tenantId)) ||
+          fromRecord
         : null;
     const picked = pickPaymentProperty(tenant);
     setPropertyId(picked.propertyId);
@@ -29,7 +35,7 @@ export function useUpfrontPaymentForm(defaultDate, allTenants = []) {
     setPropertyOptions(picked.options);
     setMustChooseProperty(picked.mustChoose);
     setAmount("");
-  }, [tenantId, allTenants]);
+  }, [tenantId, allTenants, tenantRecord]);
 
   const reset = () => {
     setPropertyId("");
@@ -37,8 +43,7 @@ export function useUpfrontPaymentForm(defaultDate, allTenants = []) {
     setPropertyOptions([]);
     setMustChooseProperty(false);
     setTenantId("");
-    setTenantSearch("");
-    setShowTenantDropdown(false);
+    setTenantRecord(null);
     setAmount("");
     setReceiptNumber("");
     setNotes("");
@@ -68,10 +73,8 @@ export function useUpfrontPaymentForm(defaultDate, allTenants = []) {
     mustChooseProperty,
     tenantId,
     setTenantId,
-    tenantSearch,
-    setTenantSearch,
-    showTenantDropdown,
-    setShowTenantDropdown,
+    tenantRecord,
+    setTenantRecord,
     paymentDate,
     setPaymentDate,
     amount,

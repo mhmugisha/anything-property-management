@@ -1,8 +1,10 @@
 import { Save } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import DatePopoverInput from "@/components/DatePopoverInput";
 import { MoneyInput } from "@/components/MoneyInput";
 import { Field } from "./Field";
+import SearchSelect from "@/components/SearchSelect";
+import { useTenantPicker } from "@/hooks/useTenantPicker";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 
 export function InvoicePaymentForm({
@@ -29,38 +31,16 @@ export function InvoicePaymentForm({
     }
   }, [error, onClearError]);
 
-  // Filter tenants based on search text
-  const filteredTenants = useMemo(() => {
-    const list = tenants || [];
-    if (!form.tenantSearch) return list;
-    const searchLower = form.tenantSearch.toLowerCase();
-    return list.filter((t) => {
-      const fullName = (t.full_name || "").toLowerCase();
-      const phone = (t.phone || "").toLowerCase();
-      const email = (t.email || "").toLowerCase();
-      const propertyName = (t.current_property_name || "").toLowerCase();
-      return (
-        fullName.includes(searchLower) ||
-        phone.includes(searchLower) ||
-        email.includes(searchLower) ||
-        propertyName.includes(searchLower)
-      );
-    });
-  }, [tenants, form.tenantSearch]);
+  const tenantPicker = useTenantPicker(tenants);
 
-  const handleTenantSelect = (tenant) => {
+  // Same as the old picker's selection: set the tenant id (number, as
+  // before). The form hook's effect then loads the property and resets
+  // the dependent fields exactly as it did.
+  const handleTenantSelect = (id) => {
+    const tenant = tenantPicker.getTenant(id);
+    if (!tenant) return;
+    form.setTenantRecord(tenant);
     form.setTenantId(tenant.id);
-    form.setTenantSearch(`${tenant.full_name} (${tenant.phone})`);
-    form.setShowTenantDropdown(false);
-  };
-
-  const handleTenantSearchChange = (e) => {
-    form.setTenantSearch(e.target.value);
-    form.setShowTenantDropdown(true);
-    // Clear selection when user starts typing
-    if (form.tenantId) {
-      form.setTenantId("");
-    }
   };
 
   const [refError, setRefError] = useState("");
@@ -91,43 +71,19 @@ export function InvoicePaymentForm({
       <div className="space-y-3">
         {/* Row 1 - Tenant with search */}
         <Field label="Select Tenant">
-          <div className="relative">
-            <input
-              type="text"
-              value={form.tenantSearch}
-              onChange={handleTenantSearchChange}
-              onFocus={() => form.setShowTenantDropdown(true)}
-              placeholder="Type to search tenants..."
-              disabled={tenantsLoading}
-              className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none text-sm"
-            />
-            {form.showTenantDropdown && filteredTenants.length > 0 && (
-              <div className="absolute z-10 mt-1 w-full border border-gray-200 rounded-lg max-h-64 overflow-y-auto bg-white shadow-lg">
-                {filteredTenants.slice(0, 6).map((t) => {
-                  const propertyInfo = t.current_property_name
-                    ? ` • ${t.current_property_name}`
-                    : " • No active lease";
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => handleTenantSelect(t)}
-                      className="w-full text-left px-3 py-2 hover:bg-gray-100 border-b border-gray-100 last:border-b-0 text-sm"
-                    >
-                      {t.full_name} ({t.phone}){propertyInfo}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            {form.showTenantDropdown &&
-              form.tenantSearch &&
-              filteredTenants.length === 0 && (
-                <div className="absolute z-10 mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 bg-white text-slate-500 text-xs">
-                  No tenants found
-                </div>
-              )}
-          </div>
+          <SearchSelect
+            ariaLabel="Select Tenant"
+            required
+            items={tenantPicker.items}
+            onSearch={tenantPicker.onSearch}
+            value={form.tenantId ? String(form.tenantId) : ""}
+            selectedLabel={form.tenantRecord?.full_name}
+            onChange={handleTenantSelect}
+            placeholder="Type to search tenants..."
+            disabled={tenantsLoading}
+            disabledPlaceholder="Loading tenants…"
+            className="bg-white"
+          />
         </Field>
 
         {/* Row 2 - Auto-populated Property (read-only) */}
