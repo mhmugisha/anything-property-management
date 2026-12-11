@@ -102,19 +102,29 @@ export function LeaseForm({
       </Field>
 
       <Field label="Vacant unit">
-        <select
-          value={leaseForm.unit_id}
-          onChange={(e) => onUnitChange(e.target.value)}
-          className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none"
+        <SearchSelect
+          ariaLabel="Vacant unit"
+          required
+          items={(unitOptions || []).map((o) => {
+            const ugx = Number(o.unit?.monthly_rent_ugx || 0);
+            const usd = Number(o.unit?.monthly_rent_usd || 0);
+            return {
+              id: String(o.id),
+              label: o.label || "",
+              sublabel: ugx
+                ? `UGX ${ugx.toLocaleString("en-US")} / month`
+                : usd
+                  ? `USD ${usd.toLocaleString("en-US")} / month`
+                  : "",
+            };
+          })}
+          value={leaseForm.unit_id ? String(leaseForm.unit_id) : ""}
+          onChange={onUnitChange}
           disabled={!leaseForm.property_id}
-        >
-          <option value="">Select unit…</option>
-          {unitOptions.map((o) => (
-            <option key={o.id} value={o.id}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+          placeholder="Select unit…"
+          disabledPlaceholder="Select property first…"
+          className="bg-white"
+        />
       </Field>
 
       <Field label="Start date">

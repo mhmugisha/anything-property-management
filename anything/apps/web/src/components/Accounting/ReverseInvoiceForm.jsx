@@ -129,29 +129,25 @@ export function ReverseInvoiceForm({
         {/* Row 2: Invoice to Reverse dropdown | Amount read-only */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Field label="Invoice to Reverse">
-            <select
-              value={invoiceId}
-              onChange={(e) => onSelectInvoice(e.target.value)}
-              disabled={!tenantId}
-              className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none disabled:bg-gray-100 disabled:text-gray-400"
-            >
-              {!tenantId ? (
-                <option value="">Select tenant first</option>
-              ) : (
-                <option value="">Select invoice…</option>
-              )}
-              {filteredInvoices.map((inv) => {
+            <SearchSelect
+              ariaLabel="Invoice to Reverse"
+              required
+              items={filteredInvoices.map((inv) => {
                 const invoiceAmt = Number(inv.amount) || 0;
                 const paidAmt = Number(inv.paid_amount) || 0;
                 const unpaidBal = invoiceAmt - paidAmt;
-                return (
-                  <option key={inv.id} value={String(inv.id)}>
-                    {inv.description} — Balance: {unpaidBal.toLocaleString()}{" "}
-                    {inv.currency}
-                  </option>
-                );
+                return {
+                  id: String(inv.id),
+                  label: `${inv.description} — Balance: ${unpaidBal.toLocaleString()} ${inv.currency}`,
+                };
               })}
-            </select>
+              value={invoiceId ? String(invoiceId) : ""}
+              onChange={onSelectInvoice}
+              disabled={!tenantId}
+              placeholder="Select invoice…"
+              disabledPlaceholder="Select tenant first"
+              className="bg-white"
+            />
           </Field>
 
           <Field label="Amount">

@@ -213,25 +213,25 @@ export default function CreditLandlordPage() {
                   </Field>
 
                   <Field label="Property">
-                    <select
-                      value={propertyId}
-                      onChange={(e) => setPropertyId(e.target.value)}
+                    <SearchSelect
+                      ariaLabel="Property"
+                      required
+                      items={filteredProperties.map((p) => ({
+                        id: String(p.id),
+                        label: p.property_name || "",
+                        sublabel: p.address || "",
+                      }))}
+                      value={propertyId ? String(propertyId) : ""}
+                      onChange={setPropertyId}
                       disabled={!landlordId}
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none disabled:bg-gray-100 disabled:text-slate-500"
-                    >
-                      <option value="">
-                        {!landlordId
-                          ? "Select landlord first…"
-                          : filteredProperties.length
-                            ? "Select property…"
-                            : "Landlord has no properties"}
-                      </option>
-                      {filteredProperties.map((p) => (
-                        <option key={p.id} value={String(p.id)}>
-                          {p.property_name}
-                        </option>
-                      ))}
-                    </select>
+                      placeholder={
+                        filteredProperties.length
+                          ? "Select property…"
+                          : "Landlord has no properties"
+                      }
+                      disabledPlaceholder="Select landlord first…"
+                      className="bg-white"
+                    />
                   </Field>
                 </div>
 

@@ -496,19 +496,22 @@ export function PropertiesOverview({
             className="bg-white"
           />
         </div>
-        <select
-          value={managerFilter}
-          onChange={(e) => setManagerFilter(e.target.value)}
-          aria-label="Filter by manager"
-          className="w-full sm:w-auto sm:max-w-[14rem] px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
-        >
-          <option value="">All managers</option>
-          {managerOptions.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+        <div className="w-full sm:w-56">
+          <SearchSelect
+            ariaLabel="Filter by manager"
+            items={managerOptions
+              .filter((o) => o.value !== UNASSIGNED)
+              .map((o) => ({ id: o.value, label: o.label }))}
+            value={managerFilter}
+            onChange={setManagerFilter}
+            allOption={{ value: "", label: "All managers" }}
+            extraOptions={managerOptions
+              .filter((o) => o.value === UNASSIGNED)
+              .map((o) => ({ value: o.value, label: o.label }))}
+            placeholder="All managers"
+            className="bg-white"
+          />
+        </div>
         <label className="inline-flex items-center gap-2 px-2 text-sm text-slate-600 cursor-pointer select-none">
           <input
             type="checkbox"

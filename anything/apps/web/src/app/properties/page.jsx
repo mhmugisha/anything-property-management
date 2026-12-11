@@ -156,7 +156,7 @@ export default function PropertiesPage() {
     const list = landlordLookupQuery.data || [];
     return list.map((l) => {
       const label = `${l.title ? `${l.title} ` : ""}${l.full_name}`;
-      return { id: l.id, label };
+      return { id: l.id, label, phone: l.phone || "" };
     });
   }, [landlordLookupQuery.data]);
 
@@ -171,7 +171,11 @@ export default function PropertiesPage() {
 
   const officerOptions = useMemo(() => {
     const list = officersLookupQuery.data || [];
-    return list.map((o) => ({ value: String(o.id), label: o.full_name }));
+    return list.map((o) => ({
+      value: String(o.id),
+      label: o.full_name,
+      phone: o.phone || o.email || "",
+    }));
   }, [officersLookupQuery.data]);
 
   const onOpenCreateProperty = useCallback(() => {

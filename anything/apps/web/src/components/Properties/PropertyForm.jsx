@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { Field } from "./Field";
+import SearchSelect from "@/components/SearchSelect";
 import {
   formatNumberWithCommas,
   normalizeNumberInput,
@@ -15,21 +16,6 @@ export function PropertyForm({
 }) {
   const [feeFixedFocused, setFeeFixedFocused] = useState(false);
   const [feePercentFocused, setFeePercentFocused] = useState(false);
-
-  const landlordSelectOptions = landlordOptions.map((l) => ({
-    value: String(l.id),
-    label: l.label,
-  }));
-
-  landlordSelectOptions.unshift({ value: "", label: "Select landlord…" });
-
-  const officerSelectOptions = [
-    { value: "", label: "— Assign Manager —" },
-    ...(officerOptions || []).map((o) => ({
-      value: String(o.value),
-      label: o.label,
-    })),
-  ];
 
   const propertyTypeOptions = useMemo(() => {
     const base = [
@@ -72,24 +58,44 @@ export function PropertyForm({
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-6">
       {/* Row 1: Landlord | Property name */}
-      <Field
-        label="Landlord"
-        value={String(form.landlord_id || "")}
-        onChange={(v) => onChange({ ...form, landlord_id: v })}
-        asSelect
-        options={landlordSelectOptions}
-        disabled={disabled}
-        required
-      />
+      <div>
+        <label className="block text-sm font-medium text-slate-700 mb-2">
+          Landlord
+        </label>
+        <SearchSelect
+          ariaLabel="Landlord"
+          required
+          items={(landlordOptions || []).map((l) => ({
+            id: String(l.id),
+            label: l.label || "",
+            sublabel: l.phone || "",
+          }))}
+          value={String(form.landlord_id || "")}
+          onChange={(v) => onChange({ ...form, landlord_id: v })}
+          placeholder="Select landlord…"
+          disabled={disabled}
+          disabledPlaceholder=""
+        />
+      </div>
 
-      <Field
-        label="Manager / Officer"
-        value={String(form.assigned_officer_id || "")}
-        onChange={(v) => onChange({ ...form, assigned_officer_id: v })}
-        asSelect
-        options={officerSelectOptions}
-        disabled={disabled}
-      />
+      <div>
+        <label className="block text-sm font-medium text-slate-700 mb-2">
+          Manager / Officer
+        </label>
+        <SearchSelect
+          ariaLabel="Manager / Officer"
+          items={(officerOptions || []).map((o) => ({
+            id: String(o.value),
+            label: o.label || "",
+            sublabel: o.phone || "",
+          }))}
+          value={String(form.assigned_officer_id || "")}
+          onChange={(v) => onChange({ ...form, assigned_officer_id: v })}
+          placeholder="— Assign Manager —"
+          disabled={disabled}
+          disabledPlaceholder=""
+        />
+      </div>
 
       <Field
         label="Property name"

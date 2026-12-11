@@ -7,6 +7,8 @@ import DatePopoverInput from "@/components/DatePopoverInput";
 import { formatCurrencyUGX } from "@/utils/formatCurrency";
 import { postJson } from "@/utils/api";
 import { useAccountRegistry } from "@/hooks/useAccountRegistry";
+import SearchSelect from "@/components/SearchSelect";
+import { accountItems } from "@/utils/accountItems";
 
 function Field({ label, children, error }) {
   return (
@@ -176,38 +178,32 @@ export default function TransferFundsPage() {
                 label="From Account (Source)"
                 error={fieldErrors.fromAccountId}
               >
-                <select
-                  value={fromAccountId}
-                  onChange={(e) => setFromAccountId(e.target.value)}
+                <SearchSelect
+                  ariaLabel="From Account (Source)"
+                  items={accountItems(accountOptions)}
+                  value={fromAccountId ? String(fromAccountId) : ""}
+                  onChange={setFromAccountId}
                   disabled={isLoading}
-                  className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-                >
-                  <option value="">Select source account...</option>
-                  {accountOptions.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.label}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Select source account..."
+                  disabledPlaceholder="Loading accounts…"
+                  className="bg-white"
+                />
               </Field>
 
               <Field
                 label="To Account (Destination)"
                 error={fieldErrors.toAccountId}
               >
-                <select
-                  value={toAccountId}
-                  onChange={(e) => setToAccountId(e.target.value)}
+                <SearchSelect
+                  ariaLabel="To Account (Destination)"
+                  items={accountItems(accountOptions)}
+                  value={toAccountId ? String(toAccountId) : ""}
+                  onChange={setToAccountId}
                   disabled={isLoading}
-                  className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
-                >
-                  <option value="">Select destination account...</option>
-                  {accountOptions.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.label}
-                    </option>
-                  ))}
-                </select>
+                  placeholder="Select destination account..."
+                  disabledPlaceholder="Loading accounts…"
+                  className="bg-white"
+                />
               </Field>
             </div>
 

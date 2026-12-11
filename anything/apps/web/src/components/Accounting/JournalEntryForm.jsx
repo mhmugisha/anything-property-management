@@ -3,6 +3,8 @@ import { Save } from "lucide-react";
 import { Field } from "./Field";
 import DatePopoverInput from "@/components/DatePopoverInput";
 import { MoneyInput } from "@/components/MoneyInput";
+import SearchSelect from "@/components/SearchSelect";
+import { accountItems } from "@/utils/accountItems";
 
 export function JournalEntryForm({
   date,
@@ -102,32 +104,26 @@ export function JournalEntryForm({
         {/* Row 3: Debit Account | Credit Account */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Field label="Debit Account">
-            <select
-              value={debitAccount}
-              onChange={(e) => onDebitChange(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none"
-            >
-              <option value="">Select…</option>
-              {accountOptions.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+            <SearchSelect
+              ariaLabel="Debit Account"
+              required
+              items={accountItems(accountOptions)}
+              value={debitAccount ? String(debitAccount) : ""}
+              onChange={onDebitChange}
+              placeholder="Select…"
+              className="bg-white"
+            />
           </Field>
           <Field label="Credit Account">
-            <select
-              value={creditAccount}
-              onChange={(e) => onCreditChange(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none"
-            >
-              <option value="">Select…</option>
-              {accountOptions.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+            <SearchSelect
+              ariaLabel="Credit Account"
+              required
+              items={accountItems(accountOptions)}
+              value={creditAccount ? String(creditAccount) : ""}
+              onChange={onCreditChange}
+              placeholder="Select…"
+              className="bg-white"
+            />
           </Field>
         </div>
       </div>

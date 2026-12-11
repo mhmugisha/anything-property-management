@@ -17,6 +17,8 @@ import {
 } from "@/hooks/useMaintenance";
 import { fetchJson } from "@/utils/api";
 import { formatCurrencyUGX } from "@/utils/formatCurrency";
+import SearchSelect from "@/components/SearchSelect";
+import { useTenantPicker } from "@/hooks/useTenantPicker";
 import {
   Plus,
   Save,
@@ -97,6 +99,9 @@ export default function MaintenancePage() {
     },
     enabled: !userLoading && !!user,
   });
+
+  // Searchable tenant picker (server search), set up before any early return.
+  const tenantPicker = useTenantPicker(tenantsQuery.data || []);
 
   const accountsQuery = useQuery({
     queryKey: ["maintenance", "accounts"],
@@ -409,29 +414,33 @@ export default function MaintenancePage() {
                   </Field>
 
                   <Field label="Property (optional)">
-                    <select
-                      value={propertyId}
-                      onChange={(e) => {
-                        setPropertyId(e.target.value);
+                    <SearchSelect
+                      ariaLabel="Property"
+                      items={properties.map((p) => ({
+                        id: String(p.id),
+                        label: p.property_name || "",
+                        sublabel: p.address || "",
+                      }))}
+                      value={propertyId ? String(propertyId) : ""}
+                      onChange={(id) => {
+                        setPropertyId(id);
                         setUnitId("");
                         setTenantId("");
                       }}
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none"
-                    >
-                      <option value="">Select property…</option>
-                      {properties.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.property_name}
-                        </option>
-                      ))}
-                    </select>
+                      placeholder="Select property…"
+                    />
                   </Field>
 
                   <Field label="Unit (optional)">
-                    <select
-                      value={unitId}
-                      onChange={(e) => {
-                        const selectedUnitId = e.target.value;
+                    <SearchSelect
+                      ariaLabel="Unit"
+                      items={units.map((u) => ({
+                        id: String(u.id),
+                        label: String(u.unit_number ?? ""),
+                        sublabel: u.status || "",
+                      }))}
+                      value={unitId ? String(unitId) : ""}
+                      onChange={(selectedUnitId) => {
                         setUnitId(selectedUnitId);
 
                         if (selectedUnitId) {
@@ -443,31 +452,26 @@ export default function MaintenancePage() {
                           }
                         }
                       }}
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none"
                       disabled={!propertyId}
-                    >
-                      <option value="">Select unit…</option>
-                      {units.map((u) => (
-                        <option key={u.id} value={u.id}>
-                          {u.unit_number} ({u.status})
-                        </option>
-                      ))}
-                    </select>
+                      placeholder="Select unit…"
+                      disabledPlaceholder="Select property first…"
+                    />
                   </Field>
 
                   <Field label="Tenant (optional)">
-                    <select
-                      value={tenantId}
-                      onChange={(e) => setTenantId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none"
-                    >
-                      <option value="">Select tenant…</option>
-                      {tenants.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.full_name}
-                        </option>
-                      ))}
-                    </select>
+                    <SearchSelect
+                      ariaLabel="Tenant"
+                      items={tenantPicker.items}
+                      onSearch={tenantPicker.onSearch}
+                      value={tenantId ? String(tenantId) : ""}
+                      selectedLabel={
+                        tenantId
+                          ? tenantPicker.getTenant(tenantId)?.full_name
+                          : undefined
+                      }
+                      onChange={setTenantId}
+                      placeholder="Select tenant…"
+                    />
                   </Field>
 
                   <Field label="Assigned to (optional)">
