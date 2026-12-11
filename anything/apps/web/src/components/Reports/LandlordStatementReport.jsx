@@ -5,6 +5,7 @@ import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import { useLandlordStatementReport } from "@/hooks/useLandlordStatementReport";
 import { useRef } from "react";
 import PrintPreviewButtons from "@/components/PrintPreviewButtons";
+import SearchSelect from "@/components/SearchSelect";
 
 export function LandlordStatementReport({
   landlordsLookup,
@@ -52,18 +53,17 @@ export function LandlordStatementReport({
         data-no-print="true"
       >
         <Field label="Landlord">
-          <select
+          <SearchSelect
+            ariaLabel="Landlord"
+            items={(landlordsLookup || []).map((l) => ({
+              id: String(l.id),
+              label: l.full_name || "",
+              sublabel: l.phone || "",
+            }))}
             value={selectedLandlordId}
-            onChange={(e) => setSelectedLandlordId(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none"
-          >
-            <option value="">Select landlord…</option>
-            {landlordsLookup.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.full_name}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedLandlordId}
+            placeholder="Select landlord…"
+          />
         </Field>
       </div>
 

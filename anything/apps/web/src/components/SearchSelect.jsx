@@ -45,6 +45,7 @@ import { ChevronDown, X } from "lucide-react";
  *   searchDelay      debounce in ms for onSearch (default 300)
  *   selectedLabel    label for `value` when it is not in `items` (server search)
  *   className        extra classes for the text input (e.g. "bg-white")
+ *   tone             "light" (default) or "dark" for dark sidebars
  */
 export default function SearchSelect({
   items = [],
@@ -64,6 +65,7 @@ export default function SearchSelect({
   searchDelay = 300,
   selectedLabel,
   className = "",
+  tone = "light",
 }) {
   const valueStr = value == null ? "" : String(value);
   const reactId = useId();
@@ -400,8 +402,18 @@ export default function SearchSelect({
           onFocus: (e) => e.target.select(),
         })}
         className={`w-full pl-3 ${showClear ? "pr-14" : "pr-9"} py-2 rounded-lg border ${
-          showRequiredError ? "border-rose-400" : "border-gray-200"
-        } ${/(^|\s)bg-/.test(className) ? "" : "bg-gray-50"} outline-none focus:ring-2 focus:ring-sky-500 text-sm disabled:bg-gray-100 disabled:text-slate-500 disabled:cursor-not-allowed ${className}`}
+          showRequiredError
+            ? "border-rose-400"
+            : tone === "dark"
+              ? "border-white/10"
+              : "border-gray-200"
+        } ${
+          tone === "dark"
+            ? "bg-white/5 text-slate-200 placeholder:text-slate-400"
+            : /(^|\s)bg-/.test(className)
+              ? ""
+              : "bg-gray-50"
+        } outline-none focus:ring-2 focus:ring-sky-500 text-sm disabled:bg-gray-100 disabled:text-slate-500 disabled:cursor-not-allowed ${className}`}
       />
 
       <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">

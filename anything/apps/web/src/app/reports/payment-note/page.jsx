@@ -9,6 +9,7 @@ import MobileMenu from "@/components/Shell/MobileMenu";
 import DashboardSidebar from "@/components/Shell/DashboardSidebar";
 import AccessDenied from "@/components/Shell/AccessDenied";
 import DatePopoverInput from "@/components/DatePopoverInput";
+import SearchSelect from "@/components/SearchSelect";
 import { useReportsLookups } from "@/hooks/useReportsLookups";
 import { usePaymentNote } from "@/hooks/usePaymentNote";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
@@ -468,38 +469,33 @@ export default function PaymentNotePage() {
             {!isPrinting ? (
               <div className="mt-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                 <Field label="Landlord Name">
-                  <select
-                    value={landlordId}
-                    onChange={(e) => setLandlordId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none"
-                  >
-                    <option value="">Select landlord…</option>
-                    {landlords.map((l) => {
-                      const title = l.title ? `${l.title} ` : "";
-                      const label = `${title}${l.full_name}`;
-                      return (
-                        <option key={l.id} value={l.id}>
-                          {label}
-                        </option>
-                      );
-                    })}
-                  </select>
+                  <SearchSelect
+                    ariaLabel="Landlord Name"
+                    items={landlords.map((l) => ({
+                      id: String(l.id),
+                      label: `${l.title ? `${l.title} ` : ""}${l.full_name}`,
+                      sublabel: l.phone || "",
+                    }))}
+                    value={landlordId ? String(landlordId) : ""}
+                    onChange={setLandlordId}
+                    placeholder="Select landlord…"
+                  />
                 </Field>
 
                 <Field label="Property Name">
-                  <select
-                    value={propertyId}
-                    onChange={(e) => setPropertyId(e.target.value)}
+                  <SearchSelect
+                    ariaLabel="Property Name"
+                    items={properties.map((p) => ({
+                      id: String(p.id),
+                      label: p.property_name || "",
+                      sublabel: p.address || "",
+                    }))}
+                    value={propertyId ? String(propertyId) : ""}
+                    onChange={setPropertyId}
                     disabled={!landlordId || propertiesLoading}
-                    className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none disabled:opacity-60"
-                  >
-                    <option value="">{propertySelectPlaceholder}</option>
-                    {properties.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.property_name}
-                      </option>
-                    ))}
-                  </select>
+                    placeholder={propertySelectPlaceholder}
+                    disabledPlaceholder={propertySelectPlaceholder}
+                  />
                 </Field>
 
                 <Field label="Period Covered (From)">

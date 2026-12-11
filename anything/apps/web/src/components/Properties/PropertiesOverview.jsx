@@ -10,6 +10,7 @@ import {
   Archive,
 } from "lucide-react";
 import { formatCurrencyUGX } from "@/utils/formatCurrency";
+import SearchSelect from "@/components/SearchSelect";
 
 const MONTH_NAMES = [
   "January",
@@ -481,19 +482,20 @@ export function PropertiesOverview({
             className="w-full pl-9 pr-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
           />
         </div>
-        <select
-          value={landlordFilter}
-          onChange={(e) => setLandlordFilter(e.target.value)}
-          aria-label="Filter by landlord"
-          className="w-full sm:w-auto sm:max-w-[14rem] px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
-        >
-          <option value="">All landlords</option>
-          {landlordOptions.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
+        <div className="w-full sm:w-56">
+          <SearchSelect
+            ariaLabel="Filter by landlord"
+            items={landlordOptions.map((o) => ({
+              id: o.value,
+              label: o.label,
+            }))}
+            value={landlordFilter}
+            onChange={setLandlordFilter}
+            allOption={{ value: "", label: "All landlords" }}
+            placeholder="All landlords"
+            className="bg-white"
+          />
+        </div>
         <select
           value={managerFilter}
           onChange={(e) => setManagerFilter(e.target.value)}

@@ -4,6 +4,7 @@ import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import { usePropertyStatement } from "@/hooks/usePropertyStatement";
 import { useRef } from "react";
 import PrintPreviewButtons from "@/components/PrintPreviewButtons";
+import SearchSelect from "@/components/SearchSelect";
 
 export function PropertyStatementReport({
   propertiesLookup,
@@ -46,18 +47,17 @@ export function PropertyStatementReport({
         data-no-print="true"
       >
         <Field label="Property">
-          <select
+          <SearchSelect
+            ariaLabel="Property"
+            items={(propertiesLookup || []).map((p) => ({
+              id: String(p.id),
+              label: p.property_name || "",
+              sublabel: p.address || "",
+            }))}
             value={selectedPropertyId}
-            onChange={(e) => setSelectedPropertyId(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none"
-          >
-            <option value="">Select property…</option>
-            {propertiesLookup.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.property_name}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedPropertyId}
+            placeholder="Select property…"
+          />
         </Field>
       </div>
 

@@ -1,6 +1,7 @@
 import { FileText, Download, Eye, Printer } from "lucide-react";
 import { useCallback, useMemo, useRef } from "react";
 import DatePopoverInput from "@/components/DatePopoverInput";
+import SearchSelect from "@/components/SearchSelect";
 import { Field } from "./Field";
 import { SummaryCard } from "./SummaryCard";
 import { formatCurrencyUGX, formatDate } from "@/utils/formatters";
@@ -238,18 +239,18 @@ export function StatementCard({
         data-no-print="true"
       >
         <Field label="Property">
-          <select
-            value={selectedPropertyId}
-            onChange={(e) => onPropertyChange(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none"
-          >
-            <option value="">Select property…</option>
-            {properties.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.property_name}
-              </option>
-            ))}
-          </select>
+          <SearchSelect
+            ariaLabel="Property"
+            items={(properties || []).map((p) => ({
+              id: String(p.id),
+              label: p.property_name || "",
+              sublabel: p.address || "",
+            }))}
+            value={selectedPropertyId ? String(selectedPropertyId) : ""}
+            onChange={onPropertyChange}
+            placeholder="Select property…"
+            className="bg-white"
+          />
         </Field>
         <Field label="From">
           <DatePopoverInput
