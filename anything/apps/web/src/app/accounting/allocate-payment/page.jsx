@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import useUser from "@/utils/useUser";
 import { useStaffProfile } from "@/hooks/useStaffProfile";
@@ -11,6 +11,8 @@ import AccountingSidebar from "@/components/Shell/AccountingSidebar";
 import AccessDenied from "@/components/Shell/AccessDenied";
 import { deleteJson, fetchJson, postJson, putJson } from "@/utils/api";
 import DatePopoverInput from "@/components/DatePopoverInput";
+import SearchSelect from "@/components/SearchSelect";
+import { useTenantPicker } from "@/hooks/useTenantPicker";
 import { formatDate } from "@/utils/formatters";
 import { formatCurrencyUGX } from "@/utils/formatCurrency";
 import { useTenantLookup } from "@/hooks/usePaymentLookups";
@@ -251,26 +253,26 @@ export default function AllocatePaymentPage() {
                               </button>
                             ) : null}
                             {isAdmin ? (
-                            <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRowError("");
-                                setEditingEntry(e);
-                              }}
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDelete(e)}
-                              disabled={deletingId === e.id}
-                              className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
-                            >
-                              {deletingId === e.id ? "Deleting…" : "Delete"}
-                            </button>
-                            </>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setRowError("");
+                                    setEditingEntry(e);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(e)}
+                                  disabled={deletingId === e.id}
+                                  className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
+                                >
+                                  {deletingId === e.id ? "Deleting…" : "Delete"}
+                                </button>
+                              </>
                             ) : null}
                           </div>
                         </td>
@@ -338,8 +340,10 @@ function AllocateModal({
   const [propertyName, setPropertyName] = useState("");
   const [propertyOptions, setPropertyOptions] = useState([]);
   const [mustChooseProperty, setMustChooseProperty] = useState(false);
-  const [tenantSearch, setTenantSearch] = useState("");
-  const [showTenantDropdown, setShowTenantDropdown] = useState(false);
+  // Full record of the chosen tenant, for tenants found by server search
+  // that are not in the loaded list.
+  const [tenantRecord, setTenantRecord] = useState(null);
+  const tenantPicker = useTenantPicker(tenants);
   const [paymentDate, setPaymentDate] = useState(
     typeof entry.transaction_date === "string"
       ? entry.transaction_date.slice(0, 10)
@@ -353,9 +357,13 @@ function AllocateModal({
   const [refError, setRefError] = useState("");
 
   useEffect(() => {
+    const fromRecord =
+      tenantRecord && String(tenantRecord.id) === String(tenantId)
+        ? tenantRecord
+        : null;
     const t =
-      tenantId && tenants.length > 0
-        ? tenants.find((x) => String(x.id) === String(tenantId))
+      tenantId && (tenants.length > 0 || fromRecord)
+        ? tenants.find((x) => String(x.id) === String(tenantId)) || fromRecord
         : null;
     // Never guess when the tenant has active leases at several properties.
     const picked = pickPaymentProperty(t);
@@ -363,29 +371,15 @@ function AllocateModal({
     setPropertyName(picked.propertyName);
     setPropertyOptions(picked.options);
     setMustChooseProperty(picked.mustChoose);
-  }, [tenantId, tenants]);
+  }, [tenantId, tenants, tenantRecord]);
 
-  const filteredTenants = useMemo(() => {
-    if (!tenantSearch) return tenants;
-    const s = tenantSearch.toLowerCase();
-    return tenants.filter((t) => {
-      const name = (t.full_name || "").toLowerCase();
-      const phone = (t.phone || "").toLowerCase();
-      const email = (t.email || "").toLowerCase();
-      const prop = (t.current_property_name || "").toLowerCase();
-      return (
-        name.includes(s) ||
-        phone.includes(s) ||
-        email.includes(s) ||
-        prop.includes(s)
-      );
-    });
-  }, [tenants, tenantSearch]);
-
-  const handleTenantPick = (t) => {
+  // Same as the old picker's selection: set the tenant id (number, as
+  // before); the effect above then picks the property exactly as it did.
+  const handleTenantPick = (id) => {
+    const t = tenantPicker.getTenant(id);
+    if (!t) return;
+    setTenantRecord(t);
     setTenantId(t.id);
-    setTenantSearch(`${t.full_name} (${t.phone})`);
-    setShowTenantDropdown(false);
   };
 
   const canSubmit =
@@ -456,47 +450,19 @@ function AllocateModal({
             </Field>
 
             <Field label="Select Tenant">
-              <div className="relative">
-                <input
-                  type="text"
-                  value={tenantSearch}
-                  onChange={(e) => {
-                    setTenantSearch(e.target.value);
-                    setShowTenantDropdown(true);
-                    if (tenantId) setTenantId("");
-                  }}
-                  onFocus={() => setShowTenantDropdown(true)}
-                  placeholder="Type to search tenants..."
-                  disabled={tenantsLoading}
-                  className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none text-sm"
-                />
-                {showTenantDropdown && filteredTenants.length > 0 && (
-                  <div className="absolute z-10 mt-1 w-full border border-gray-200 rounded-lg max-h-64 overflow-y-auto bg-white shadow-lg">
-                    {filteredTenants.slice(0, 8).map((t) => {
-                      const propertyInfo = t.current_property_name
-                        ? ` • ${t.current_property_name}`
-                        : " • No active lease";
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => handleTenantPick(t)}
-                          className="w-full text-left px-3 py-2 hover:bg-gray-100 border-b border-gray-100 last:border-b-0 text-sm"
-                        >
-                          {t.full_name} ({t.phone}){propertyInfo}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                {showTenantDropdown &&
-                  tenantSearch &&
-                  filteredTenants.length === 0 && (
-                    <div className="absolute z-10 mt-1 w-full border border-gray-200 rounded-lg px-3 py-2 bg-white text-slate-500 text-xs">
-                      No tenants found
-                    </div>
-                  )}
-              </div>
+              <SearchSelect
+                ariaLabel="Select Tenant"
+                required
+                items={tenantPicker.items}
+                onSearch={tenantPicker.onSearch}
+                value={tenantId ? String(tenantId) : ""}
+                selectedLabel={tenantRecord?.full_name}
+                onChange={handleTenantPick}
+                placeholder="Type to search tenants..."
+                disabled={tenantsLoading}
+                disabledPlaceholder="Loading tenants…"
+                className="bg-white"
+              />
             </Field>
 
             <PaymentPropertyField
@@ -635,8 +601,8 @@ function EditHoldingModal({ entry, onCancel, onSubmit, isSaving, error }) {
             Edit Holding entry
           </h2>
           <p className="text-sm text-slate-500 mb-4">
-            Fix a Holding entry parked in error. Only allowed while the entry
-            is still unallocated.
+            Fix a Holding entry parked in error. Only allowed while the entry is
+            still unallocated.
           </p>
 
           <div className="space-y-3">

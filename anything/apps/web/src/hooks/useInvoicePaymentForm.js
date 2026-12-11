@@ -8,8 +8,9 @@ export function useInvoicePaymentForm(
   const [propertyId, setPropertyId] = useState("");
   const [propertyName, setPropertyName] = useState(""); // Display name for auto-filled property
   const [tenantId, setTenantId] = useState("");
-  const [tenantSearch, setTenantSearch] = useState("");
-  const [showTenantDropdown, setShowTenantDropdown] = useState(false);
+  // Full record of the chosen tenant (from the picker), used when the
+  // tenant came from a server search and is not in allTenants.
+  const [tenantRecord, setTenantRecord] = useState(null);
   const [invoiceId, setInvoiceId] = useState("");
   const [paymentDate, setPaymentDate] = useState(defaultDate);
   const [amount, setAmount] = useState("");
@@ -19,8 +20,13 @@ export function useInvoicePaymentForm(
 
   // When tenant is selected, auto-populate property from their current lease
   useEffect(() => {
-    if (tenantId && allTenants.length > 0) {
-      const tenant = allTenants.find((t) => String(t.id) === String(tenantId));
+    const fromRecord =
+      tenantRecord && String(tenantRecord.id) === String(tenantId)
+        ? tenantRecord
+        : null;
+    if (tenantId && (allTenants.length > 0 || fromRecord)) {
+      const tenant =
+        allTenants.find((t) => String(t.id) === String(tenantId)) || fromRecord;
       if (tenant && tenant.current_property_id) {
         setPropertyId(String(tenant.current_property_id));
         setPropertyName(tenant.current_property_name || "");
@@ -35,7 +41,7 @@ export function useInvoicePaymentForm(
     }
     setInvoiceId("");
     setAmount("");
-  }, [tenantId, allTenants]);
+  }, [tenantId, allTenants, tenantRecord]);
 
   useEffect(() => {
     setInvoiceId("");
@@ -56,8 +62,7 @@ export function useInvoicePaymentForm(
     setPropertyId("");
     setPropertyName("");
     setTenantId("");
-    setTenantSearch("");
-    setShowTenantDropdown(false);
+    setTenantRecord(null);
     setInvoiceId("");
     setAmount("");
     setReceiptNumber("");
@@ -84,10 +89,8 @@ export function useInvoicePaymentForm(
     setPropertyName,
     tenantId,
     setTenantId,
-    tenantSearch,
-    setTenantSearch,
-    showTenantDropdown,
-    setShowTenantDropdown,
+    tenantRecord,
+    setTenantRecord,
     invoiceId,
     setInvoiceId,
     paymentDate,
