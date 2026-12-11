@@ -1,6 +1,8 @@
-import { useState, useMemo, useCallback } from "react";
-import { Save, Search, X } from "lucide-react";
+import { useCallback } from "react";
+import { Save } from "lucide-react";
 import { Field } from "./Field";
+import SearchSelect from "@/components/SearchSelect";
+import { useTenantPicker } from "@/hooks/useTenantPicker";
 import DatePopoverInput from "@/components/DatePopoverInput";
 import { MoneyInput } from "@/components/MoneyInput";
 
@@ -20,46 +22,33 @@ export function PostArrearsForm({
   onSubmit,
   isPending,
 }) {
-  const [tenantSearch, setTenantSearch] = useState("");
-  const [showTenantDropdown, setShowTenantDropdown] = useState(false);
-  const [propertyDisplay, setPropertyDisplay] = useState("");
-
   const canSubmit =
     !!tenantId &&
     !!date &&
     String(amount || "").length > 0 &&
     Number(amount) > 0;
 
-  const filteredTenants = useMemo(() => {
-    if (!tenantSearch.trim()) return tenants;
-    const lower = tenantSearch.toLowerCase();
-    return tenants.filter(
-      (t) =>
-        (t.full_name || "").toLowerCase().includes(lower) ||
-        (t.phone || "").toLowerCase().includes(lower),
-    );
-  }, [tenants, tenantSearch]);
+  // Tenant picker (server search). The chosen tenant's record gives the
+  // read-only Property display, as the old picker did on selection.
+  const tenantPicker = useTenantPicker(tenants);
+  const chosenTenant = tenantId ? tenantPicker.getTenant(tenantId) : null;
+  const propertyDisplay = chosenTenant
+    ? `${chosenTenant.current_property_name || ""}${
+        chosenTenant.current_unit_number
+          ? ` - Unit ${chosenTenant.current_unit_number}`
+          : ""
+      }`
+    : "";
 
+  // Same as the old picker's selection: report the id (string) upward.
   const onSelectTenant = useCallback(
-    (tenant) => {
+    (id) => {
+      const tenant = tenantPicker.getTenant(id);
+      if (!tenant) return;
       onTenantChange(String(tenant.id));
-      const title = tenant.title ? `${tenant.title} ` : "";
-      setTenantSearch(`${title}${tenant.full_name} (${tenant.phone})`);
-      const unitPart = tenant.current_unit_number ? ` - Unit ${tenant.current_unit_number}` : "";
-      setPropertyDisplay(`${tenant.current_property_name || ""}${unitPart}`);
-      setShowTenantDropdown(false);
     },
-    [onTenantChange],
+    [tenantPicker, onTenantChange],
   );
-
-  const onClearTenant = useCallback(() => {
-    onTenantChange("");
-    setTenantSearch("");
-    setPropertyDisplay("");
-  }, [onTenantChange]);
-
-  const tenantDropdownVisible =
-    showTenantDropdown && filteredTenants.length > 0;
 
   return (
     <div className="bg-gray-50 rounded-xl p-5">
@@ -71,61 +60,17 @@ export function PostArrearsForm({
         {/* Row 1: Tenant search | Property read-only */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Field label="Tenant">
-            <div className="relative">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={tenantSearch}
-                  onChange={(e) => {
-                    setTenantSearch(e.target.value);
-                    setShowTenantDropdown(true);
-                    if (!e.target.value.trim()) onClearTenant();
-                  }}
-                  onFocus={() => setShowTenantDropdown(true)}
-                  placeholder="Search tenant…"
-                  className="w-full pl-9 pr-9 py-2 rounded-lg border border-gray-200 bg-white outline-none focus:ring-2 focus:ring-sky-500 text-sm"
-                />
-                {tenantId && (
-                  <button
-                    type="button"
-                    onClick={onClearTenant}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {tenantDropdownVisible && (
-                <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto">
-                  {filteredTenants.map((t) => {
-                    const isSelected = t.id === Number(tenantId);
-                    const title = t.title ? `${t.title} ` : "";
-                    const label = `${title}${t.full_name} (${t.phone})`;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => onSelectTenant(t)}
-                        className={`w-full text-left px-3 py-2 text-sm hover:bg-sky-50 ${
-                          isSelected ? "bg-sky-50 font-medium" : ""
-                        }`}
-                      >
-                        <div className="font-medium text-slate-800">
-                          {label}
-                        </div>
-                        {(t.current_property_name || t.current_unit_number) && (
-                          <div className="text-xs text-slate-500">
-                            {t.current_property_name}{t.current_unit_number ? ` - Unit ${t.current_unit_number}` : ""}
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <SearchSelect
+              ariaLabel="Tenant"
+              required
+              items={tenantPicker.items}
+              onSearch={tenantPicker.onSearch}
+              value={tenantId ? String(tenantId) : ""}
+              selectedLabel={chosenTenant?.full_name}
+              onChange={onSelectTenant}
+              placeholder="Search tenant…"
+              className="bg-white"
+            />
           </Field>
 
           <Field label="Property">
@@ -169,14 +114,6 @@ export function PostArrearsForm({
           />
         </Field>
       </div>
-
-      {/* Close dropdown on outside click */}
-      {tenantDropdownVisible && (
-        <div
-          className="fixed inset-0 z-10"
-          onClick={() => setShowTenantDropdown(false)}
-        />
-      )}
 
       <div className="mt-4 flex items-center justify-end gap-2">
         <button

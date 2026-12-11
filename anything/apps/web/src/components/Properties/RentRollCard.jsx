@@ -1,8 +1,9 @@
-import { useState, useCallback, useMemo, useRef, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search, FileText, Printer, X } from "lucide-react";
+import { FileText, Printer } from "lucide-react";
 import { fetchJson } from "@/utils/api";
 import DatePopoverInput from "@/components/DatePopoverInput";
+import SearchSelect from "@/components/SearchSelect";
 import { formatCurrencyUGX } from "@/utils/formatters";
 
 /**
@@ -25,24 +26,17 @@ function fmtDateSafe(d) {
 }
 
 export function RentRollCard({ properties, currentPropertyId }) {
-  const [searchText, setSearchText] = useState("");
-  const [showDropdown, setShowDropdown] = useState(false);
   const [selectedPropertyId, setSelectedPropertyId] = useState(null);
   const [asOfDate, setAsOfDate] = useState(() =>
     new Date().toISOString().slice(0, 10),
   );
-  const searchRef = useRef(null);
 
   // Auto-select property if currentPropertyId is provided
   useEffect(() => {
     if (currentPropertyId) {
       setSelectedPropertyId(currentPropertyId);
-      const prop = (properties || []).find((p) => p.id === currentPropertyId);
-      if (prop) {
-        setSearchText(prop.property_name || "");
-      }
     }
-  }, [currentPropertyId, properties]);
+  }, [currentPropertyId]);
 
   // Find selected property label
   const selectedProperty = useMemo(() => {
@@ -50,28 +44,29 @@ export function RentRollCard({ properties, currentPropertyId }) {
     return (properties || []).find((p) => p.id === selectedPropertyId) || null;
   }, [properties, selectedPropertyId]);
 
-  // Autocomplete filter
-  const filteredProperties = useMemo(() => {
-    const list = properties || [];
-    if (!searchText.trim()) return list;
-    const lower = searchText.toLowerCase();
-    return list.filter(
-      (p) =>
-        (p.property_name || "").toLowerCase().includes(lower) ||
-        (p.address || "").toLowerCase().includes(lower),
-    );
-  }, [properties, searchText]);
+  const propertyItems = useMemo(
+    () =>
+      (properties || []).map((p) => ({
+        id: String(p.id),
+        label: p.property_name || "",
+        sublabel: p.address || "",
+      })),
+    [properties],
+  );
 
-  const onSelectProperty = useCallback((prop) => {
-    setSelectedPropertyId(prop.id);
-    setSearchText(prop.property_name || "");
-    setShowDropdown(false);
-  }, []);
-
-  const onClearProperty = useCallback(() => {
-    setSelectedPropertyId(null);
-    setSearchText("");
-  }, []);
+  // Same as the old picker: choosing sets the property (original id, as
+  // before) and the rent roll loads; the × clears it.
+  const onSelectProperty = useCallback(
+    (id) => {
+      if (!id) {
+        setSelectedPropertyId(null);
+        return;
+      }
+      const prop = (properties || []).find((p) => String(p.id) === String(id));
+      if (prop) setSelectedPropertyId(prop.id);
+    },
+    [properties],
+  );
 
   // Fetch rent roll data
   const rentRollQuery = useQuery({
@@ -367,8 +362,6 @@ export function RentRollCard({ properties, currentPropertyId }) {
     }, 400);
   }, [data, propertyInfo, rows, summary, asOfDate, totals]);
 
-  const dropdownVisible = showDropdown && filteredProperties.length > 0;
-
   return (
     <div className="mt-6 rounded-2xl border border-gray-100 bg-gray-50 p-4">
       {/* Header */}
@@ -403,57 +396,14 @@ export function RentRollCard({ properties, currentPropertyId }) {
         {!currentPropertyId && (
           <div className="md:col-span-2 space-y-1">
             <div className="text-xs font-medium text-slate-600">Property</div>
-            <div className="relative" ref={searchRef}>
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchText}
-                  onChange={(e) => {
-                    setSearchText(e.target.value);
-                    setShowDropdown(true);
-                    if (!e.target.value.trim()) setSelectedPropertyId(null);
-                  }}
-                  onFocus={() => setShowDropdown(true)}
-                  placeholder="Search property by name or address..."
-                  className="w-full pl-9 pr-9 py-2 rounded-lg border border-gray-200 bg-white outline-none focus:ring-2 focus:ring-sky-500 text-sm"
-                />
-                {selectedPropertyId && (
-                  <button
-                    type="button"
-                    onClick={onClearProperty}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {dropdownVisible && (
-                <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto">
-                  {filteredProperties.map((p) => {
-                    const isSelected = p.id === selectedPropertyId;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => onSelectProperty(p)}
-                        className={`w-full text-left px-3 py-2 text-sm hover:bg-sky-50 ${isSelected ? "bg-sky-50 font-medium" : ""}`}
-                      >
-                        <div className="font-medium text-slate-800">
-                          {p.property_name}
-                        </div>
-                        {p.address && (
-                          <div className="text-xs text-slate-500 truncate">
-                            {p.address}
-                          </div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <SearchSelect
+              ariaLabel="Property"
+              items={propertyItems}
+              value={selectedPropertyId ? String(selectedPropertyId) : ""}
+              onChange={onSelectProperty}
+              placeholder="Search property by name or address..."
+              className="bg-white"
+            />
           </div>
         )}
 
@@ -470,14 +420,6 @@ export function RentRollCard({ properties, currentPropertyId }) {
           />
         </div>
       </div>
-
-      {/* Close dropdown on outside click */}
-      {dropdownVisible && (
-        <div
-          className="fixed inset-0 z-10"
-          onClick={() => setShowDropdown(false)}
-        />
-      )}
 
       {/* Results preview */}
       {selectedPropertyId && (

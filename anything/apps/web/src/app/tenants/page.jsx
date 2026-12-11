@@ -235,7 +235,9 @@ export default function TenantsPage() {
   const openLeaseMutation = useOpenTenantLease();
   const deleteTenantMutation = useDeleteTenant();
 
-  const leaseFlagsQuery = useLeaseFlags(!userLoading && !!user && canManageTenants);
+  const leaseFlagsQuery = useLeaseFlags(
+    !userLoading && !!user && canManageTenants,
+  );
   const flaggedTenantIds = useMemo(() => {
     const flags = leaseFlagsQuery.data || [];
     return new Set(flags.map((f) => Number(f.tenant_id)));
@@ -262,7 +264,7 @@ export default function TenantsPage() {
   const landlordOptions = useMemo(() => {
     const list = landlords.map((l) => {
       const label = `${l.title ? `${l.title} ` : ""}${l.full_name}`;
-      return { id: l.id, label };
+      return { id: l.id, label, phone: l.phone || "" };
     });
     list.sort((a, b) => String(a.label).localeCompare(String(b.label)));
     return [{ id: ALL_VALUE, label: "All landlords" }, ...list];
