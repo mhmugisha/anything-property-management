@@ -2,7 +2,7 @@
 
 import { useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search, X, Printer, Eye } from "lucide-react";
+import { Printer, Eye } from "lucide-react";
 import useUser from "@/utils/useUser";
 import { useStaffProfile } from "@/hooks/useStaffProfile";
 import AppHeader from "@/components/Shell/AppHeader";
@@ -11,6 +11,7 @@ import MobileMenu from "@/components/Shell/MobileMenu";
 import DashboardSidebar from "@/components/Shell/DashboardSidebar";
 import AccessDenied from "@/components/Shell/AccessDenied";
 import DatePopoverInput from "@/components/DatePopoverInput";
+import SearchSelect from "@/components/SearchSelect";
 import InvoiceDeleteButton from "@/components/InvoiceDeleteButton";
 import { fetchJson } from "@/utils/api";
 import { formatCurrencyUGX, formatDate } from "@/utils/formatters";
@@ -22,9 +23,7 @@ export default function OpenBalancesPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Filters
-  const [propertySearch, setPropertySearch] = useState("");
   const [selectedPropertyId, setSelectedPropertyId] = useState("");
-  const [showPropertyDropdown, setShowPropertyDropdown] = useState(false);
   const [dateFilter, setDateFilter] = useState("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -43,32 +42,23 @@ export default function OpenBalancesPage() {
 
   const properties = propertiesQuery.data || [];
 
-  // Filter properties based on search
-  const filteredProperties = useMemo(() => {
-    if (!propertySearch.trim()) return properties;
-    const lower = propertySearch.toLowerCase();
-    return properties.filter(
-      (p) =>
-        (p.property_name || "").toLowerCase().includes(lower) ||
-        (p.address || "").toLowerCase().includes(lower),
-    );
-  }, [properties, propertySearch]);
+  const propertyOptions = useMemo(
+    () =>
+      properties.map((p) => ({
+        id: String(p.id),
+        label: p.property_name || "",
+        sublabel: p.address || "",
+      })),
+    [properties],
+  );
 
   const selectedProperty = useMemo(() => {
     if (!selectedPropertyId) return null;
-    return properties.find((p) => p.id === Number(selectedPropertyId)) || null;
+    return (
+      properties.find((p) => String(p.id) === String(selectedPropertyId)) ||
+      null
+    );
   }, [properties, selectedPropertyId]);
-
-  const onSelectProperty = useCallback((prop) => {
-    setSelectedPropertyId(String(prop.id));
-    setPropertySearch(prop.property_name || "");
-    setShowPropertyDropdown(false);
-  }, []);
-
-  const onClearProperty = useCallback(() => {
-    setSelectedPropertyId("");
-    setPropertySearch("");
-  }, []);
 
   // Fetch open balances
   const openBalancesQuery = useQuery({
@@ -421,8 +411,6 @@ export default function OpenBalancesPage() {
     );
   }
 
-  const dropdownVisible = showPropertyDropdown && filteredProperties.length > 0;
-
   return (
     <div className="min-h-screen bg-slate-200 font-inter">
       <AppHeader
@@ -459,59 +447,14 @@ export default function OpenBalancesPage() {
                 <div className="text-xs font-medium text-slate-600">
                   Property
                 </div>
-                <div className="relative">
-                  <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                    <input
-                      type="text"
-                      value={propertySearch}
-                      onChange={(e) => {
-                        setPropertySearch(e.target.value);
-                        setShowPropertyDropdown(true);
-                        if (!e.target.value.trim()) setSelectedPropertyId("");
-                      }}
-                      onFocus={() => setShowPropertyDropdown(true)}
-                      placeholder="All Properties"
-                      className="w-full pl-9 pr-9 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none focus:ring-2 focus:ring-sky-500 text-sm"
-                    />
-                    {selectedPropertyId && (
-                      <button
-                        type="button"
-                        onClick={onClearProperty}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-
-                  {dropdownVisible && (
-                    <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto">
-                      {filteredProperties.map((p) => {
-                        const isSelected = p.id === Number(selectedPropertyId);
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => onSelectProperty(p)}
-                            className={`w-full text-left px-3 py-2 text-sm hover:bg-sky-50 ${
-                              isSelected ? "bg-sky-50 font-medium" : ""
-                            }`}
-                          >
-                            <div className="font-medium text-slate-800">
-                              {p.property_name}
-                            </div>
-                            {p.address && (
-                              <div className="text-xs text-slate-500 truncate">
-                                {p.address}
-                              </div>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                <SearchSelect
+                  ariaLabel="Property"
+                  items={propertyOptions}
+                  value={selectedPropertyId}
+                  onChange={setSelectedPropertyId}
+                  allOption={{ value: "", label: "All Properties" }}
+                  placeholder="All Properties"
+                />
               </div>
 
               {/* Date Filter Type */}
@@ -555,14 +498,6 @@ export default function OpenBalancesPage() {
               </div>
             </div>
           </div>
-
-          {/* Close dropdown on outside click */}
-          {dropdownVisible && (
-            <div
-              className="fixed inset-0 z-10"
-              onClick={() => setShowPropertyDropdown(false)}
-            />
-          )}
 
           {/* Action Buttons - Moved to the right */}
           <div className="flex justify-end gap-2 mb-4">
