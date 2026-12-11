@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef } from "react";
+import { Fragment, useState, useMemo, useCallback, useRef } from "react";
 import { Download, FileSpreadsheet, Printer, Eye } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchJson } from "@/utils/api";
@@ -47,6 +47,78 @@ function escapeHtml(text) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
+}
+
+// Whole-UGX value exactly as formatCurrencyUGX shows it (Intl rounds half
+// away from zero), so subtotals add up visibly, negatives included.
+function displayAmount(value) {
+  const n = Number(value || 0);
+  if (!Number.isFinite(n)) return 0;
+  const rounded = Math.sign(n) * Math.round(Math.abs(n));
+  return rounded === 0 ? 0 : rounded;
+}
+
+function emptyTotals() {
+  return {
+    rent: 0,
+    arrears: 0,
+    currentMonth: 0,
+    total: 0,
+    paid: 0,
+    balance: 0,
+  };
+}
+
+function addToTotals(acc, r) {
+  acc.rent += displayAmount(r.rent);
+  acc.arrears += displayAmount(r.arrears);
+  acc.currentMonth += displayAmount(r.current_month_rent);
+  acc.total += displayAmount(r.total);
+  acc.paid += displayAmount(r.paid);
+  acc.balance += displayAmount(r.balance);
+}
+
+const naturalCompare = (a, b) =>
+  String(a ?? "").localeCompare(String(b ?? ""), undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+
+// Same approach as Open Balances: group by property_id, properties sorted
+// by name, units in natural order (1, 2, 10).
+function groupRowsByProperty(rows) {
+  const byProperty = new Map();
+  for (const r of rows) {
+    const key = r.property_id ?? "none";
+    let g = byProperty.get(key);
+    if (!g) {
+      g = {
+        propertyId: key,
+        propertyName: r.property_name || "Unknown Property",
+        rows: [],
+        totals: emptyTotals(),
+      };
+      byProperty.set(key, g);
+    }
+    g.rows.push(r);
+    addToTotals(g.totals, r);
+  }
+
+  const groups = [...byProperty.values()];
+  for (const g of groups) {
+    g.rows.sort((a, b) => naturalCompare(a.unit_number, b.unit_number));
+  }
+  groups.sort(
+    (a, b) =>
+      naturalCompare(a.propertyName, b.propertyName) ||
+      naturalCompare(a.propertyId, b.propertyId),
+  );
+
+  const grandTotals = emptyTotals();
+  for (const g of groups) {
+    for (const k of Object.keys(grandTotals)) grandTotals[k] += g.totals[k];
+  }
+  return { groups, grandTotals };
 }
 
 export function PaymentStatusReport({ userLoading, user, canViewReports }) {
@@ -141,55 +213,65 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
     return found ? found.full_name : "—";
   }, [selectedOfficerId, officers]);
 
-  // Totals
-  const totals = useMemo(() => {
-    return rows.reduce(
-      (acc, r) => {
-        acc.arrears += Number(r.arrears || 0);
-        acc.currentMonth += Number(r.current_month_rent || 0);
-        acc.total += Number(r.total || 0);
-        acc.paid += Number(r.paid || 0);
-        acc.balance += Number(r.balance || 0);
-        acc.rent += Number(r.rent || 0);
-        return acc;
-      },
-      { arrears: 0, currentMonth: 0, total: 0, paid: 0, balance: 0, rent: 0 },
-    );
-  }, [rows]);
+  // Group rows by property (alphabetical), units in natural order, with
+  // per-property subtotals and a grand total. Display only: per-row figures
+  // come from the API unchanged; sums use the values as shown (whole UGX).
+  const { groups, grandTotals } = useMemo(
+    () => groupRowsByProperty(rows),
+    [rows],
+  );
 
   // ---- Export: CSV / Excel ----
   const onExportCsv = useCallback(() => {
-    const csvRows = rows.map((r) => ({
-      "Unit No.": r.unit_number,
-      Tenant: r.tenant_name,
-      Phone: r.tenant_phone,
-      Rent: r.rent,
-      Status: r.status,
-      Property: r.property_name,
-      Arrears: r.arrears,
-      [`${selectedMonthLabel} ${selectedYear}`]: r.current_month_rent,
-      Total: r.total,
-      Paid: r.paid,
-      Balance: r.balance,
-    }));
-    // Add totals row
-    csvRows.push({
-      "Unit No.": "",
-      Tenant: "TOTALS",
+    const monthKey = `${selectedMonthLabel} ${selectedYear}`;
+    const blankRow = (label) => ({
+      "Unit No.": label,
+      Tenant: "",
       Phone: "",
-      Rent: totals.rent,
+      Rent: "",
       Status: "",
       Property: "",
-      Arrears: totals.arrears,
-      [`${selectedMonthLabel} ${selectedYear}`]: totals.currentMonth,
-      Total: totals.total,
-      Paid: totals.paid,
-      Balance: totals.balance,
+      Arrears: "",
+      [monthKey]: "",
+      Total: "",
+      Paid: "",
+      Balance: "",
     });
+    const sumRow = (label, t) => ({
+      ...blankRow(label),
+      Rent: t.rent,
+      Arrears: t.arrears,
+      [monthKey]: t.currentMonth,
+      Total: t.total,
+      Paid: t.paid,
+      Balance: t.balance,
+    });
+
+    const csvRows = [];
+    for (const g of groups) {
+      csvRows.push(blankRow(g.propertyName));
+      for (const r of g.rows) {
+        csvRows.push({
+          "Unit No.": r.unit_number,
+          Tenant: r.tenant_name,
+          Phone: r.tenant_phone,
+          Rent: displayAmount(r.rent),
+          Status: r.status,
+          Property: r.property_name,
+          Arrears: displayAmount(r.arrears),
+          [monthKey]: displayAmount(r.current_month_rent),
+          Total: displayAmount(r.total),
+          Paid: displayAmount(r.paid),
+          Balance: displayAmount(r.balance),
+        });
+      }
+      csvRows.push(sumRow(`${g.propertyName} Subtotal`, g.totals));
+    }
+    csvRows.push(sumRow("Grand Total", grandTotals));
 
     const filename = `payment-status-${selectedYear}-${String(selectedMonth).padStart(2, "0")}.csv`;
     downloadCsv(filename, csvRows);
-  }, [rows, totals, selectedMonth, selectedYear, selectedMonthLabel]);
+  }, [groups, grandTotals, selectedMonth, selectedYear, selectedMonthLabel]);
 
   // ---- Print / PDF (landscape) ----
   const openPrintView = useCallback(
@@ -246,6 +328,9 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
       th, td { padding: 6px 8px; vertical-align: top; }
       th { text-align: left; color: #475569; font-weight: 600; background: #f1f5f9; }
       .text-right { text-align: right; }
+      .group-heading-row td { font-weight: 600; color: #334155; background: #f8fafc; border-top: 1px solid #cbd5e1; }
+      .group-heading-row { page-break-after: avoid; }
+      .subtotal-row td { font-weight: 600; color: #334155; background: #f8fafc; border-top: 1px solid #cbd5e1; }
       .totals-row td { font-weight: 700; border-top: 2px solid #1e293b; border-bottom: 2px solid #1e293b; background: #f8fafc; }
       .report-header { margin-bottom: 16px; text-align: center; }
       .report-header h1 { font-size: 18px; margin-bottom: 8px; }
@@ -451,8 +536,8 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
           </p>
         ) : (
           <ReportTable
-            rows={rows}
-            totals={totals}
+            groups={groups}
+            grandTotals={grandTotals}
             selectedMonthLabel={selectedMonthLabel}
             selectedYear={selectedYear}
           />
@@ -462,7 +547,12 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
   );
 }
 
-function ReportTable({ rows, totals, selectedMonthLabel, selectedYear }) {
+function ReportTable({
+  groups,
+  grandTotals,
+  selectedMonthLabel,
+  selectedYear,
+}) {
   return (
     <div className="overflow-auto">
       <table className="w-full text-sm" style={{ minWidth: 1000 }}>
@@ -489,64 +579,94 @@ function ReportTable({ rows, totals, selectedMonthLabel, selectedYear }) {
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
-            <tr
-              key={r.unit_id}
-              className="border-b last:border-b-0 hover:bg-slate-50"
-            >
-              <td className="py-2 pr-3 font-medium text-slate-800">
-                {r.unit_number}
-              </td>
-              <td className="py-2 pr-3 text-slate-700">{r.status}</td>
-              <td className="py-2 pr-3 text-slate-700">{r.tenant_name}</td>
-              <td className="py-2 pr-3 text-slate-700">{r.tenant_phone}</td>
-              <td className="py-2 pr-3 text-right text-slate-700">
-                {formatCurrencyUGX(r.rent)}
-              </td>
-              <td className="py-2 pr-3 text-right text-slate-700">
-                {formatCurrencyUGX(r.arrears)}
-              </td>
-              <td className="py-2 pr-3 text-right text-slate-700">
-                {formatCurrencyUGX(r.current_month_rent)}
-              </td>
-              <td className="py-2 pr-3 text-right text-slate-800 font-medium">
-                {formatCurrencyUGX(r.total)}
-              </td>
-              <td className="py-2 pr-3 text-right text-emerald-700">
-                {formatCurrencyUGX(r.paid)}
-              </td>
-              <td className="py-2 pr-3 text-right font-semibold text-slate-900">
-                {formatCurrencyUGX(r.balance)}
-              </td>
-            </tr>
+          {groups.map((g) => (
+            <Fragment key={g.propertyId}>
+              {/* Property heading row */}
+              <tr className="group-heading-row bg-slate-50 border-t border-slate-300">
+                <td
+                  className="py-2 pr-3 font-semibold text-slate-700"
+                  colSpan={10}
+                >
+                  {g.propertyName}
+                </td>
+              </tr>
+
+              {g.rows.map((r) => (
+                <tr key={r.unit_id} className="border-b hover:bg-slate-50">
+                  <td className="py-2 pr-3 font-medium text-slate-800">
+                    {r.unit_number}
+                  </td>
+                  <td className="py-2 pr-3 text-slate-700">{r.status}</td>
+                  <td className="py-2 pr-3 text-slate-700">{r.tenant_name}</td>
+                  <td className="py-2 pr-3 text-slate-700">{r.tenant_phone}</td>
+                  <td className="py-2 pr-3 text-right text-slate-700">
+                    {formatCurrencyUGX(r.rent)}
+                  </td>
+                  <td className="py-2 pr-3 text-right text-slate-700">
+                    {formatCurrencyUGX(r.arrears)}
+                  </td>
+                  <td className="py-2 pr-3 text-right text-slate-700">
+                    {formatCurrencyUGX(r.current_month_rent)}
+                  </td>
+                  <td className="py-2 pr-3 text-right text-slate-800 font-medium">
+                    {formatCurrencyUGX(r.total)}
+                  </td>
+                  <td className="py-2 pr-3 text-right text-emerald-700">
+                    {formatCurrencyUGX(r.paid)}
+                  </td>
+                  <td className="py-2 pr-3 text-right font-semibold text-slate-900">
+                    {formatCurrencyUGX(r.balance)}
+                  </td>
+                </tr>
+              ))}
+
+              {/* Property subtotal row */}
+              <tr className="subtotal-row bg-slate-50 border-t border-slate-300">
+                <td
+                  className="py-2 pr-3 font-semibold text-slate-700"
+                  colSpan={4}
+                >
+                  {g.propertyName} Subtotal
+                </td>
+                <AmountCells totals={g.totals} weight="font-semibold" />
+              </tr>
+            </Fragment>
           ))}
 
-          {/* Totals row */}
+          {/* Grand total row */}
           <tr className="totals-row border-t-2 border-slate-700 bg-slate-50">
             <td className="py-2 pr-3 font-bold text-slate-900" colSpan={4}>
-              TOTALS
+              Grand Total
             </td>
-            <td className="py-2 pr-3 text-right font-bold text-slate-900">
-              {formatCurrencyUGX(totals.rent)}
-            </td>
-            <td className="py-2 pr-3 text-right font-bold text-slate-900">
-              {formatCurrencyUGX(totals.arrears)}
-            </td>
-            <td className="py-2 pr-3 text-right font-bold text-slate-900">
-              {formatCurrencyUGX(totals.currentMonth)}
-            </td>
-            <td className="py-2 pr-3 text-right font-bold text-slate-900">
-              {formatCurrencyUGX(totals.total)}
-            </td>
-            <td className="py-2 pr-3 text-right font-bold text-emerald-700">
-              {formatCurrencyUGX(totals.paid)}
-            </td>
-            <td className="py-2 pr-3 text-right font-bold text-slate-900">
-              {formatCurrencyUGX(totals.balance)}
-            </td>
+            <AmountCells totals={grandTotals} weight="font-bold" />
           </tr>
         </tbody>
       </table>
     </div>
+  );
+}
+
+function AmountCells({ totals, weight }) {
+  return (
+    <>
+      <td className={`py-2 pr-3 text-right ${weight} text-slate-900`}>
+        {formatCurrencyUGX(totals.rent)}
+      </td>
+      <td className={`py-2 pr-3 text-right ${weight} text-slate-900`}>
+        {formatCurrencyUGX(totals.arrears)}
+      </td>
+      <td className={`py-2 pr-3 text-right ${weight} text-slate-900`}>
+        {formatCurrencyUGX(totals.currentMonth)}
+      </td>
+      <td className={`py-2 pr-3 text-right ${weight} text-slate-900`}>
+        {formatCurrencyUGX(totals.total)}
+      </td>
+      <td className={`py-2 pr-3 text-right ${weight} text-emerald-700`}>
+        {formatCurrencyUGX(totals.paid)}
+      </td>
+      <td className={`py-2 pr-3 text-right ${weight} text-slate-900`}>
+        {formatCurrencyUGX(totals.balance)}
+      </td>
+    </>
   );
 }
