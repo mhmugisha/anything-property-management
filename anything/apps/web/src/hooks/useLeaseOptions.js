@@ -12,6 +12,7 @@ export function useLeaseOptions(
       const options = landlordProperties.map((p) => ({
         id: p.id,
         name: p.property_name || `Property ${p.id}`,
+        address: p.address || "",
       }));
       options.sort((a, b) => String(a.name).localeCompare(String(b.name)));
       return options;

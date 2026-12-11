@@ -10,8 +10,9 @@ import AccountingSidebar from "@/components/Shell/AccountingSidebar";
 import AccessDenied from "@/components/Shell/AccessDenied";
 import { useAccountingLookups } from "@/hooks/useAccountingLookups";
 import { useCreditLandlord } from "@/hooks/useReconciliation";
-import { Save, Search, X } from "lucide-react";
+import { Save } from "lucide-react";
 import DatePopoverInput from "@/components/DatePopoverInput";
+import SearchSelect from "@/components/SearchSelect";
 import { Field } from "@/components/Accounting/Field";
 
 function todayYmd() {
@@ -29,8 +30,6 @@ export default function CreditLandlordPage() {
   const isAdmin = staffQuery.data?.role_name === "Admin";
 
   const [landlordId, setLandlordId] = useState("");
-  const [landlordSearch, setLandlordSearch] = useState("");
-  const [showLandlordDropdown, setShowLandlordDropdown] = useState(false);
   const [propertyId, setPropertyId] = useState("");
   const [date, setDate] = useState(todayYmd);
   const [description, setDescription] = useState("");
@@ -57,12 +56,15 @@ export default function CreditLandlordPage() {
     }
   }, [creditLandlordMutation.error, creditLandlordMutation]);
 
-  const filteredLandlords = useMemo(() => {
-    const all = lookups.landlords || [];
-    if (!landlordSearch.trim()) return all;
-    const lower = landlordSearch.toLowerCase();
-    return all.filter((l) => (l.full_name || "").toLowerCase().includes(lower));
-  }, [lookups.landlords, landlordSearch]);
+  const landlordItems = useMemo(
+    () =>
+      (lookups.landlords || []).map((l) => ({
+        id: String(l.id),
+        label: `${l.title ? `${l.title} ` : ""}${l.full_name}`,
+        sublabel: l.phone || "",
+      })),
+    [lookups.landlords],
+  );
 
   const filteredProperties = useMemo(() => {
     if (!landlordId) return [];
@@ -78,17 +80,10 @@ export default function CreditLandlordPage() {
     }
   }, [filteredProperties, propertyId]);
 
-  const onSelectLandlord = useCallback((landlord) => {
-    const title = landlord.title ? `${landlord.title} ` : "";
-    setLandlordId(String(landlord.id));
-    setLandlordSearch(`${title}${landlord.full_name}`);
-    setShowLandlordDropdown(false);
-    setPropertyId("");
-  }, []);
-
-  const onClearLandlord = useCallback(() => {
-    setLandlordId("");
-    setLandlordSearch("");
+  // Same as the old picker's selection: set the landlord and clear the
+  // property (the effect above auto-selects it when there is only one).
+  const onSelectLandlord = useCallback((id) => {
+    setLandlordId(String(id));
     setPropertyId("");
   }, []);
 
@@ -170,9 +165,6 @@ export default function CreditLandlordPage() {
     );
   }
 
-  const landlordDropdownVisible =
-    showLandlordDropdown && filteredLandlords.length > 0;
-
   return (
     <div className="min-h-screen bg-slate-200 font-inter">
       <AppHeader
@@ -209,56 +201,15 @@ export default function CreditLandlordPage() {
               <div className="space-y-3">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <Field label="Landlord">
-                    <div className="relative">
-                      <div className="relative">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                        <input
-                          type="text"
-                          value={landlordSearch}
-                          onChange={(e) => {
-                            setLandlordSearch(e.target.value);
-                            setShowLandlordDropdown(true);
-                            if (!e.target.value.trim()) onClearLandlord();
-                          }}
-                          onFocus={() => setShowLandlordDropdown(true)}
-                          placeholder="Search landlord by name…"
-                          className="w-full pl-9 pr-9 py-2 rounded-lg border border-gray-200 bg-white outline-none focus:ring-2 focus:ring-sky-500 text-sm"
-                        />
-                        {landlordId && (
-                          <button
-                            type="button"
-                            onClick={onClearLandlord}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                      {landlordDropdownVisible && (
-                        <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto">
-                          {filteredLandlords.map((l) => {
-                            const title = l.title ? `${l.title} ` : "";
-                            const label = `${title}${l.full_name}`;
-                            return (
-                              <button
-                                key={l.id}
-                                type="button"
-                                onClick={() => onSelectLandlord(l)}
-                                className={`w-full text-left px-3 py-2 text-sm hover:bg-sky-50 ${
-                                  String(l.id) === landlordId
-                                    ? "bg-sky-50 font-medium"
-                                    : ""
-                                }`}
-                              >
-                                <div className="font-medium text-slate-800">
-                                  {label}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
+                    <SearchSelect
+                      ariaLabel="Landlord"
+                      required
+                      items={landlordItems}
+                      value={landlordId}
+                      onChange={onSelectLandlord}
+                      placeholder="Search landlord by name…"
+                      className="bg-white"
+                    />
                   </Field>
 
                   <Field label="Property">
@@ -324,13 +275,6 @@ export default function CreditLandlordPage() {
                   </Field>
                 </div>
               </div>
-
-              {landlordDropdownVisible && (
-                <div
-                  className="fixed inset-0 z-10"
-                  onClick={() => setShowLandlordDropdown(false)}
-                />
-              )}
 
               <div className="mt-4 flex items-center justify-end gap-2">
                 <button

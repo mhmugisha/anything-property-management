@@ -1,6 +1,7 @@
-import { useState, useMemo, useCallback } from "react";
-import { Save, Search, X } from "lucide-react";
+import { useMemo, useCallback } from "react";
+import { Save } from "lucide-react";
 import { Field } from "./Field";
+import SearchSelect from "@/components/SearchSelect";
 import DatePopoverInput from "@/components/DatePopoverInput";
 import { MoneyInput } from "@/components/MoneyInput";
 
@@ -18,10 +19,6 @@ export function PostManualInvoiceForm({
   onSubmit,
   isPending,
 }) {
-  const [leaseSearch, setLeaseSearch] = useState("");
-  const [showLeaseDropdown, setShowLeaseDropdown] = useState(false);
-  const [propertyDisplay, setPropertyDisplay] = useState("");
-
   const canSubmit =
     !!leaseId &&
     !!date &&
@@ -29,37 +26,42 @@ export function PostManualInvoiceForm({
     String(amount || "").length > 0 &&
     Number(amount) > 0;
 
-  const filteredLeases = useMemo(() => {
-    if (!leaseSearch.trim()) return leases;
-    const lower = leaseSearch.toLowerCase();
-    return leases.filter(
-      (l) =>
-        (l.tenant_name || "").toLowerCase().includes(lower) ||
-        (l.property_name || "").toLowerCase().includes(lower) ||
-        (l.unit_number || "").toLowerCase().includes(lower),
-    );
-  }, [leases, leaseSearch]);
+  // One entry per active lease (a tenant with two leases appears twice,
+  // told apart by property and unit), as in the old picker.
+  const leaseItems = useMemo(
+    () =>
+      (leases || []).map((l) => {
+        const tenantTitle = l.tenant_title ? `${l.tenant_title} ` : "";
+        return {
+          id: String(l.id),
+          label: `${tenantTitle}${l.tenant_name}`,
+          sublabel: `${l.property_name} - Unit ${l.unit_number} • ${
+            l.currency || "UGX"
+          } ${Number(l.monthly_rent || 0).toLocaleString()} / month`,
+        };
+      }),
+    [leases],
+  );
 
+  const selectedLease = useMemo(
+    () =>
+      leaseId
+        ? (leases || []).find((l) => String(l.id) === String(leaseId)) || null
+        : null,
+    [leases, leaseId],
+  );
+
+  const propertyDisplay = selectedLease
+    ? `${selectedLease.property_name} - Unit ${selectedLease.unit_number}`
+    : "";
+
+  // Same as the old picker's selection: report the lease id (string) upward.
   const onSelectLease = useCallback(
-    (lease) => {
-      onLeaseChange(String(lease.id));
-      const tenantTitle = lease.tenant_title ? `${lease.tenant_title} ` : "";
-      setLeaseSearch(`${tenantTitle}${lease.tenant_name}`);
-      setPropertyDisplay(
-        `${lease.property_name} - Unit ${lease.unit_number}`,
-      );
-      setShowLeaseDropdown(false);
+    (id) => {
+      onLeaseChange(String(id));
     },
     [onLeaseChange],
   );
-
-  const onClearLease = useCallback(() => {
-    onLeaseChange("");
-    setLeaseSearch("");
-    setPropertyDisplay("");
-  }, [onLeaseChange]);
-
-  const leaseDropdownVisible = showLeaseDropdown && filteredLeases.length > 0;
 
   return (
     <div className="bg-gray-50 rounded-xl p-5">
@@ -71,62 +73,15 @@ export function PostManualInvoiceForm({
         {/* Row 1: Tenant search | Property read-only */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Field label="Tenant">
-            <div className="relative">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={leaseSearch}
-                  onChange={(e) => {
-                    setLeaseSearch(e.target.value);
-                    setShowLeaseDropdown(true);
-                    if (!e.target.value.trim()) onClearLease();
-                  }}
-                  onFocus={() => setShowLeaseDropdown(true)}
-                  placeholder="Search tenant by name…"
-                  className="w-full pl-9 pr-9 py-2 rounded-lg border border-gray-200 bg-white outline-none focus:ring-2 focus:ring-sky-500 text-sm"
-                />
-                {leaseId && (
-                  <button
-                    type="button"
-                    onClick={onClearLease}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-
-              {leaseDropdownVisible && (
-                <div className="absolute z-20 left-0 right-0 mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-52 overflow-y-auto">
-                  {filteredLeases.map((l) => {
-                    const isSelected = l.id === Number(leaseId);
-                    const tenantTitle = l.tenant_title
-                      ? `${l.tenant_title} `
-                      : "";
-                    const label = `${tenantTitle}${l.tenant_name} - ${l.property_name} - Unit ${l.unit_number}`;
-                    return (
-                      <button
-                        key={l.id}
-                        type="button"
-                        onClick={() => onSelectLease(l)}
-                        className={`w-full text-left px-3 py-2 text-sm hover:bg-sky-50 ${
-                          isSelected ? "bg-sky-50 font-medium" : ""
-                        }`}
-                      >
-                        <div className="font-medium text-slate-800">
-                          {label}
-                        </div>
-                        <div className="text-xs text-slate-500">
-                          {l.currency || "UGX"}{" "}
-                          {Number(l.monthly_rent || 0).toLocaleString()} / month
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <SearchSelect
+              ariaLabel="Tenant"
+              required
+              items={leaseItems}
+              value={leaseId ? String(leaseId) : ""}
+              onChange={onSelectLease}
+              placeholder="Search tenant by name…"
+              className="bg-white"
+            />
           </Field>
 
           <Field label="Property">
@@ -170,14 +125,6 @@ export function PostManualInvoiceForm({
           />
         </Field>
       </div>
-
-      {/* Close dropdown on outside click */}
-      {leaseDropdownVisible && (
-        <div
-          className="fixed inset-0 z-10"
-          onClick={() => setShowLeaseDropdown(false)}
-        />
-      )}
 
       <div className="mt-4 flex items-center justify-end gap-2">
         <button

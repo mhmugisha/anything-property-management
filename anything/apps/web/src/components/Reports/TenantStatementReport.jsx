@@ -1,10 +1,12 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import DatePopoverInput from "@/components/DatePopoverInput";
-import { Download, Search, Pencil, Trash2, X, Save } from "lucide-react";
+import { Download, Pencil, Trash2, X, Save } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import { downloadCsv } from "@/utils/downloadCsv";
 import { useTenantLookup } from "@/hooks/useTenantLookup";
+import { useTenantPicker } from "@/hooks/useTenantPicker";
+import SearchSelect from "@/components/SearchSelect";
 import { useTenantStatement } from "@/hooks/useReports";
 import { putJson, deleteJson } from "@/utils/api";
 import PrintPreviewButtons from "@/components/PrintPreviewButtons";
@@ -19,10 +21,7 @@ export function TenantStatementReport({
 }) {
   const queryClient = useQueryClient();
   const printRef = useRef(null);
-  const [tenantSearch, setTenantSearch] = useState("");
   const [selectedTenantId, setSelectedTenantId] = useState("");
-  const [showDropdown, setShowDropdown] = useState(false);
-  const searchRef = useRef(null);
 
   const [editingPayment, setEditingPayment] = useState(null);
   const [editPaymentDate, setEditPaymentDate] = useState("");
@@ -44,17 +43,6 @@ export function TenantStatementReport({
       return () => clearTimeout(timer);
     }
   }, [successMessage]);
-
-  // Close dropdown when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (searchRef.current && !searchRef.current.contains(e.target)) {
-        setShowDropdown(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
 
   const updatePaymentMutation = useMutation({
     mutationFn: async ({
@@ -198,17 +186,15 @@ export function TenantStatementReport({
     setSuccessMessage("Invoice deleted successfully");
   }, [queryClient, numericTenantId]);
 
-  const tenantLookupQuery = useTenantLookup(
-    tenantSearch,
-    !userLoading && !!user,
-  );
+  // Starting list for the picker (same request as before with no search
+  // text); typing searches the server via useTenantPicker.
+  const tenantLookupQuery = useTenantLookup("", !userLoading && !!user);
+  const tenantPicker = useTenantPicker(tenantLookupQuery.data || []);
 
   const tenantStatementQuery = useTenantStatement(
     numericTenantId,
     !userLoading && !!user && canViewReports,
   );
-
-  const tenantOptions = tenantLookupQuery.data || [];
 
   const tenantStatement = tenantStatementQuery.data;
   const statementTenant = tenantStatement?.tenant || null;
@@ -262,10 +248,10 @@ export function TenantStatementReport({
   const isAnyActionPending =
     updatePaymentMutation.isPending || deletePaymentMutation.isPending;
 
-  const onSelectTenant = useCallback((tenant) => {
-    setSelectedTenantId(String(tenant.id));
-    setTenantSearch("");
-    setShowDropdown(false);
+  // Same as the old picker: choosing sets the tenant id (string) and the
+  // statement loads; the × clears it.
+  const onSelectTenant = useCallback((id) => {
+    setSelectedTenantId(id ? String(id) : "");
   }, []);
 
   return (
@@ -325,85 +311,18 @@ export function TenantStatementReport({
       ) : null}
 
       <div className="mb-4" data-no-print="true">
-        <div className="relative" ref={searchRef}>
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-gray-200 bg-gray-50">
-            <Search className="w-4 h-4 text-slate-400" />
-            <input
-              value={tenantSearch}
-              onChange={(e) => {
-                setTenantSearch(e.target.value);
-                setShowDropdown(true);
-              }}
-              onFocus={() => {
-                if (tenantSearch.length > 0) setShowDropdown(true);
-              }}
-              placeholder="Search tenants by name, phone, or email..."
-              className="w-full bg-transparent outline-none text-sm"
-            />
-            {tenantSearch && (
-              <button
-                onClick={() => {
-                  setTenantSearch("");
-                  setShowDropdown(false);
-                }}
-                className="p-1 hover:bg-gray-200 rounded"
-              >
-                <X className="w-4 h-4 text-slate-400" />
-              </button>
-            )}
-          </div>
-
-          {/* Dropdown results */}
-          {showDropdown && tenantSearch.length > 0 && (
-            <div className="absolute z-50 left-0 right-0 top-full mt-1 bg-white rounded-lg border border-gray-200 shadow-lg max-h-[320px] overflow-auto">
-              {tenantLookupQuery.isLoading ? (
-                <div className="px-4 py-3 text-sm text-slate-500">
-                  Searching...
-                </div>
-              ) : tenantOptions.length === 0 ? (
-                <div className="px-4 py-3 text-sm text-slate-500">
-                  No tenants found
-                </div>
-              ) : (
-                tenantOptions.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => onSelectTenant(t)}
-                    className="w-full text-left px-4 py-3 hover:bg-gray-50 border-b border-gray-50 last:border-b-0 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-slate-800 truncate">
-                        {t.full_name}
-                      </div>
-                      <div className="text-xs text-slate-500 truncate">
-                        {t.phone}
-                        {t.email ? ` • ${t.email}` : ""}
-                      </div>
-                    </div>
-                  </button>
-                ))
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Show selected tenant */}
-        {selectedTenantId && statementTenant && (
-          <div className="mt-2 inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700">
-            <span className="text-sm font-medium">
-              {statementTenant.full_name} ({statementTenant.phone})
-            </span>
-            <button
-              onClick={() => {
-                setSelectedTenantId("");
-                setTenantSearch("");
-              }}
-              className="p-1 hover:bg-emerald-100 rounded"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        )}
+        <SearchSelect
+          ariaLabel="Tenant"
+          items={tenantPicker.items}
+          onSearch={tenantPicker.onSearch}
+          value={selectedTenantId}
+          selectedLabel={
+            statementTenant?.full_name ||
+            tenantPicker.getTenant(selectedTenantId)?.full_name
+          }
+          onChange={onSelectTenant}
+          placeholder="Search tenants by name, phone, or email..."
+        />
       </div>
 
       {selectedTenantId ? (
