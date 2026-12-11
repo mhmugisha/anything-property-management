@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback } from "react";
 import { Save } from "lucide-react";
 import { Field } from "./Field";
 import SearchSelect from "@/components/SearchSelect";
+import { accountItems } from "@/utils/accountItems";
 import DatePopoverInput from "@/components/DatePopoverInput";
 import { MoneyInput } from "@/components/MoneyInput";
 
@@ -103,10 +104,6 @@ export function LandlordDeductionForm({
     label: `${acc.account_code} • ${acc.account_name}`,
   }));
 
-  const incomeAccountOptions = (incomeAccounts || []).map((acc) => ({
-    value: String(acc.id),
-    label: `${acc.account_code} • ${acc.account_name}`,
-  }));
 
   return (
     <div className="bg-gray-50 rounded-xl p-5">
@@ -138,29 +135,29 @@ export function LandlordDeductionForm({
                 className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-100 text-slate-600 text-sm outline-none cursor-default"
               />
             ) : (
-              <select
-                value={propertyId}
-                onChange={(e) => {
-                  onPropertyChange(e.target.value);
+              <SearchSelect
+                ariaLabel="Property"
+                required
+                items={filteredProperties.map((p) => ({
+                  id: String(p.id),
+                  label: p.property_name || "",
+                  sublabel: p.address || "",
+                }))}
+                value={propertyId ? String(propertyId) : ""}
+                onChange={(id) => {
+                  onPropertyChange(id);
                   const found = filteredProperties.find(
-                    (p) => String(p.id) === e.target.value,
+                    (p) => String(p.id) === id,
                   );
                   setPropertyDisplay(found ? found.property_name : "");
                 }}
                 disabled={!landlordId || filteredProperties.length === 0}
-                className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none disabled:bg-gray-100 disabled:text-slate-500"
-              >
-                {!landlordId ? (
-                  <option value="">Select landlord first…</option>
-                ) : (
-                  <option value="">Select property…</option>
-                )}
-                {filteredProperties.map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.property_name}
-                  </option>
-                ))}
-              </select>
+                placeholder="Select property…"
+                disabledPlaceholder={
+                  !landlordId ? "Select landlord first…" : "Select property…"
+                }
+                className="bg-white"
+              />
             )}
           </Field>
         </div>
@@ -225,18 +222,15 @@ export function LandlordDeductionForm({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {isIncome ? (
             <Field label="Income account (no cash paid out)">
-              <select
-                value={incomeAccountId || ""}
-                onChange={(e) => onIncomeAccountChange?.(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none"
-              >
-                <option value="">Select income account…</option>
-                {incomeAccountOptions.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
+              <SearchSelect
+                ariaLabel="Income account"
+                required
+                items={accountItems(incomeAccounts)}
+                value={incomeAccountId ? String(incomeAccountId) : ""}
+                onChange={(id) => onIncomeAccountChange?.(id)}
+                placeholder="Select income account…"
+                className="bg-white"
+              />
             </Field>
           ) : (
             <Field label="Paid from Account (cash/bank)">

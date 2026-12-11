@@ -13,6 +13,8 @@ import AccessDenied from "@/components/Shell/AccessDenied";
 import MoneyInput from "@/components/MoneyInput";
 import { formatCurrencyUGX } from "@/utils/formatCurrency";
 import { fetchJson, postJson, putJson, deleteJson } from "@/utils/api";
+import SearchSelect from "@/components/SearchSelect";
+import { accountItems } from "@/utils/accountItems";
 
 function todayFirstOfMonth() {
   const d = new Date();
@@ -335,18 +337,16 @@ export default function OperatingBudgetPage() {
                 Budget lines
               </h2>
               <div className="flex items-center gap-2">
-                <select
-                  value={addAccountId}
-                  onChange={(e) => setAddAccountId(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none text-sm"
-                >
-                  <option value="">Add account…</option>
-                  {dropdownOptions.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.account_code} • {a.account_name}
-                    </option>
-                  ))}
-                </select>
+                <div className="w-64">
+                  <SearchSelect
+                    ariaLabel="Add account"
+                    items={accountItems(dropdownOptions)}
+                    value={addAccountId ? String(addAccountId) : ""}
+                    onChange={setAddAccountId}
+                    placeholder="Add account…"
+                    className="bg-white"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={handleAddAccount}

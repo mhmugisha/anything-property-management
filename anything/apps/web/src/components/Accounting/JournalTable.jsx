@@ -7,6 +7,8 @@ import DatePopoverInput from "@/components/DatePopoverInput";
 import { formatDate } from "@/utils/formatters";
 import Pagination from "@/components/Pagination";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
+import SearchSelect from "@/components/SearchSelect";
+import { accountItems } from "@/utils/accountItems";
 
 function toYmd(value) {
   if (!value) return "";
@@ -660,32 +662,26 @@ export function JournalTable({
                     />
                   </Field>
                   <Field label="Debit account">
-                    <select
-                      value={debitAccountId}
-                      onChange={(e) => setDebitAccountId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none"
-                    >
-                      <option value="">Select…</option>
-                      {(accountOptions || []).map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+                    <SearchSelect
+                      ariaLabel="Debit account"
+                      required
+                      items={accountItems(accountOptions)}
+                      value={debitAccountId ? String(debitAccountId) : ""}
+                      onChange={setDebitAccountId}
+                      placeholder="Select…"
+                      className="bg-white"
+                    />
                   </Field>
                   <Field label="Credit account">
-                    <select
-                      value={creditAccountId}
-                      onChange={(e) => setCreditAccountId(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none"
-                    >
-                      <option value="">Select…</option>
-                      {(accountOptions || []).map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
+                    <SearchSelect
+                      ariaLabel="Credit account"
+                      required
+                      items={accountItems(accountOptions)}
+                      value={creditAccountId ? String(creditAccountId) : ""}
+                      onChange={setCreditAccountId}
+                      placeholder="Select…"
+                      className="bg-white"
+                    />
                   </Field>
                 </div>
               ) : null}

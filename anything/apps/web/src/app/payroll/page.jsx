@@ -573,12 +573,20 @@ function NewAdvanceForm({ employees, assetAccounts, onClose, onSuccess }) {
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormField label="Employee" required>
-            <Select value={form.employee_id} onChange={(e) => set("employee_id", e.target.value)} required>
-              <option value="">Select employee…</option>
-              {employees.map((emp) => (
-                <option key={emp.id} value={emp.id}>{emp.full_name}</option>
-              ))}
-            </Select>
+            <SearchSelect
+              ariaLabel="Employee"
+              required
+              requiredMessage="Please select an employee."
+              items={employees.map((emp) => ({
+                id: String(emp.id),
+                label: emp.full_name || "",
+                sublabel: emp.position || "",
+              }))}
+              value={form.employee_id ? String(form.employee_id) : ""}
+              onChange={(id) => set("employee_id", id)}
+              placeholder="Select employee…"
+              className="bg-white"
+            />
           </FormField>
 
           <FormField label="Amount (UGX)" required>
@@ -1161,12 +1169,20 @@ function NewLoanForm({ employees, assetAccounts, onClose, onSuccess }) {
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <FormField label="Employee" required>
-            <Select value={form.employee_id} onChange={(e) => set("employee_id", e.target.value)} required>
-              <option value="">Select employee…</option>
-              {employees.map((emp) => (
-                <option key={emp.id} value={emp.id}>{emp.full_name}</option>
-              ))}
-            </Select>
+            <SearchSelect
+              ariaLabel="Employee"
+              required
+              requiredMessage="Please select an employee."
+              items={employees.map((emp) => ({
+                id: String(emp.id),
+                label: emp.full_name || "",
+                sublabel: emp.position || "",
+              }))}
+              value={form.employee_id ? String(form.employee_id) : ""}
+              onChange={(id) => set("employee_id", id)}
+              placeholder="Select employee…"
+              className="bg-white"
+            />
           </FormField>
 
           <FormField label="Loan Amount (UGX)" required>

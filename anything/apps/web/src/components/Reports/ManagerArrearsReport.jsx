@@ -6,6 +6,7 @@ import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import DatePopoverInput from "@/components/DatePopoverInput";
 import PrintPreviewButtons from "@/components/PrintPreviewButtons";
 import { useManagerArrearsReport } from "@/hooks/useReports";
+import SearchSelect from "@/components/SearchSelect";
 import {
   useLatestPromises,
   useCreatePromise,
@@ -177,19 +178,19 @@ export function ManagerArrearsReport({ userLoading, user, canViewReports }) {
             <label className="block text-xs font-medium text-slate-600">
               Portfolio Manager
             </label>
-            <select
+            <SearchSelect
+              ariaLabel="Portfolio Manager"
+              items={officers.map((o) => ({
+                id: String(o.id),
+                label: o.full_name || "",
+                sublabel: o.phone || o.email || "",
+              }))}
               value={selectedOfficerId}
-              onChange={(e) => setSelectedOfficerId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none text-sm"
-            >
-              <option value="">All Managers</option>
-              <option value="unassigned">Unassigned</option>
-              {officers.map((o) => (
-                <option key={o.id} value={String(o.id)}>
-                  {o.full_name}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedOfficerId}
+              allOption={{ value: "", label: "All Managers" }}
+              extraOptions={[{ value: "unassigned", label: "Unassigned" }]}
+              placeholder="All Managers"
+            />
           </div>
         </div>
       </div>
