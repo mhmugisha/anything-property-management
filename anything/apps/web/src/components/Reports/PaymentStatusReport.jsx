@@ -5,6 +5,7 @@ import { fetchJson } from "@/utils/api";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import { downloadCsv } from "@/utils/downloadCsv";
 import { usePaymentStatusReport } from "@/hooks/useReports";
+import SearchSelect from "@/components/SearchSelect";
 import { generatePrintHtml, openPrintWindow } from "@/utils/printUtils";
 
 const MONTH_NAMES = [
@@ -163,6 +164,26 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
   const landlords = landlordsQuery.data || [];
   const properties = propertiesQuery.data || [];
   const officers = officersQuery.data || [];
+
+  // Options for the searchable Landlord / Property filters.
+  const landlordItems = useMemo(
+    () =>
+      landlords.map((l) => ({
+        id: String(l.id),
+        label: l.full_name || "",
+        sublabel: l.phone || "",
+      })),
+    [landlords],
+  );
+  const propertyItems = useMemo(
+    () =>
+      properties.map((p) => ({
+        id: String(p.id),
+        label: p.property_name || "",
+        sublabel: p.address || "",
+      })),
+    [properties],
+  );
 
   // When landlord changes, reset property
   const onLandlordChange = useCallback((e) => {
@@ -441,18 +462,14 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
             <label className="block text-xs font-medium text-slate-600 mb-1">
               Landlord
             </label>
-            <select
+            <SearchSelect
+              ariaLabel="Landlord"
+              items={landlordItems}
               value={selectedLandlordId}
-              onChange={onLandlordChange}
-              className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none text-sm"
-            >
-              <option value="">All Landlords</option>
-              {landlords.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.full_name}
-                </option>
-              ))}
-            </select>
+              onChange={(id) => onLandlordChange({ target: { value: id } })}
+              allOption={{ value: "", label: "All Landlords" }}
+              placeholder="All Landlords"
+            />
           </div>
 
           {/* Property */}
@@ -460,18 +477,14 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
             <label className="block text-xs font-medium text-slate-600 mb-1">
               Property
             </label>
-            <select
+            <SearchSelect
+              ariaLabel="Property"
+              items={propertyItems}
               value={selectedPropertyId}
-              onChange={(e) => setSelectedPropertyId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 outline-none text-sm"
-            >
-              <option value="">All Properties</option>
-              {properties.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.property_name}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedPropertyId}
+              allOption={{ value: "", label: "All Properties" }}
+              placeholder="All Properties"
+            />
           </div>
 
           {/* Portfolio Manager */}

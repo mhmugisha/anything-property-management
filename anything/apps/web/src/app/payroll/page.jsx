@@ -41,6 +41,7 @@ import {
   X,
   Check,
 } from "lucide-react";
+import SearchSelect from "@/components/SearchSelect";
 
 // ─── Formatters ───────────────────────────────────────────────────────────────
 
@@ -2027,18 +2028,20 @@ function PayslipsTab() {
 
       {/* Filters */}
       <div className="flex flex-wrap gap-3">
-        <Select
-          value={filterRunId}
-          onChange={(e) => { setFilterRunId(e.target.value); setFilterEmployeeId(""); }}
-          className="max-w-xs"
-        >
-          <option value="">Select payroll run…</option>
-          {runs.map((r) => (
-            <option key={r.id} value={r.id}>
-              {MONTH_NAMES[r.month]} {r.year} ({r.status})
-            </option>
-          ))}
-        </Select>
+        <div className="w-full max-w-xs">
+          <SearchSelect
+            ariaLabel="Payroll run"
+            items={runs.map((r) => ({
+              id: String(r.id),
+              label: `${MONTH_NAMES[r.month]} ${r.year}`,
+              sublabel: r.status ? String(r.status) : "",
+            }))}
+            value={filterRunId}
+            onChange={(id) => { setFilterRunId(id); setFilterEmployeeId(""); }}
+            placeholder="Select payroll run…"
+            className="bg-white"
+          />
+        </div>
         {filterRunId && runEmployees.length > 0 && (
           <Select
             value={filterEmployeeId}

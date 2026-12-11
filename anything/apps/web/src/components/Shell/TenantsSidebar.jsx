@@ -1,6 +1,7 @@
 "use client";
 
 import { Search, Plus, Users, Flag } from "lucide-react";
+import SearchSelect from "@/components/SearchSelect";
 
 function getDisplayStatus(tenant) {
   const tenantStatus = (tenant?.status || "active").toLowerCase();
@@ -99,18 +100,18 @@ export default function TenantsSidebar({
         <div className="text-xs text-slate-400 uppercase tracking-wide font-semibold mb-1.5">
           Landlord
         </div>
-        <select
-          value={selectedLandlordId || ""}
-          onChange={(e) => onSelectLandlord?.(e.target.value || null)}
-          className="w-full px-2.5 py-2 rounded-lg bg-white/5 border border-white/10 text-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500"
-        >
-          <option value="">Select landlord…</option>
-          {landlordOptions.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+        <SearchSelect
+          ariaLabel="Landlord"
+          tone="dark"
+          items={landlordOptions.map((opt) => ({
+            id: String(opt.id),
+            label: opt.label || "",
+            sublabel: opt.phone || "",
+          }))}
+          value={selectedLandlordId ? String(selectedLandlordId) : ""}
+          onChange={(id) => onSelectLandlord?.(id || null)}
+          placeholder="Select landlord…"
+        />
         {landlordsLoading && (
           <p className="mt-1 text-xs text-slate-400">Loading…</p>
         )}
