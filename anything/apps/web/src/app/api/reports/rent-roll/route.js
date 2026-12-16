@@ -95,7 +95,7 @@ export async function GET(request) {
       LEFT JOIN unit_balances ub ON ub.unit_id = u.id
       WHERE u.property_id = $1
       ORDER BY 
-        (CASE WHEN u.unit_number ~ '^\d+$' THEN u.unit_number::integer ELSE 999999 END),
+        (CASE WHEN u.unit_number ~ '^\\d+$' THEN u.unit_number::integer ELSE 999999 END),
         u.unit_number`,
       [pid, asOfDate],
     );

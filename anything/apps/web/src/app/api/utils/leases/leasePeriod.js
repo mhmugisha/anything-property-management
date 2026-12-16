@@ -10,6 +10,9 @@
  * until someone terminates it. Ended leases use end_date, which termination
  * sets to the real termination date.
  *
+ * An ended lease whose end_date is before its start_date (e.g. cancelled
+ * before move-in) was never live and never counts.
+ *
  * TODAY views (dashboard, Arrears Aging, Counts, lookups, forms, guards) keep
  * filtering on status = 'active' and do not use this.
  */
@@ -24,7 +27,7 @@ export const OPEN_TO = "9999-12-31";
  * Never pass user input here, only placeholders.
  */
 export function leaseLiveSql(alias, fromPlaceholder, toPlaceholder) {
-  return `(${alias}.start_date <= ${toPlaceholder}::date AND (${alias}.status = 'active' OR ${alias}.end_date >= ${fromPlaceholder}::date))`;
+  return `(${alias}.start_date <= ${toPlaceholder}::date AND (${alias}.status = 'active' OR (${alias}.end_date >= ${fromPlaceholder}::date AND ${alias}.end_date >= ${alias}.start_date)))`;
 }
 
 /** First and last day of a calendar month (month is 1-12), as YYYY-MM-DD. */
