@@ -452,7 +452,9 @@ export async function POST(request, { params: { id } }) {
         `UPDATE leases
          SET status = 'ended',
              auto_renew = false,
-             end_date = CASE WHEN end_date > $1::date THEN $1::date ELSE end_date END
+             -- The real termination date, even when the lease ran past expiry,
+             -- so period reports show it up to the day it actually ended.
+             end_date = $1::date
          WHERE id = $2 AND status = 'active'
          RETURNING id`,
         [terminationDate, leaseId],
