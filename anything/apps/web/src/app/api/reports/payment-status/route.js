@@ -1,5 +1,6 @@
 import sql from "@/app/api/utils/sql";
 import { requirePermission } from "@/app/api/utils/staff";
+import { leaseLiveSql, monthBounds } from "@/app/api/utils/leases/leasePeriod";
 
 /**
  * Monthly Payment Status Report
@@ -8,16 +9,37 @@ import { requirePermission } from "@/app/api/utils/staff";
  * tenant_deductions, and related lookup tables. It does NOT create,
  * update, or delete any data anywhere.
  *
- * Architecture (statement-based):
- *   arrears           = tenant-statement closing balance as of the last
- *                       day of the previous month
- *                     = SUM(invoice amounts before selected month)
- *                       - SUM(payments before selected month)
- *                       + SUM(tenant deductions before selected month)
- *   current_month_rent = SUM(invoice amounts for the selected month)
+ * Rows
+ *   One row per lease live at any time in the selected month (see
+ *   leasePeriod.js), so a tenant who left mid-month, or later, still shows
+ *   for the months they were there. Plus one Vacant row per unit with no
+ *   live lease. Leases of archived tenants are left out.
+ *
+ * Money (statement-based), each amount lands on exactly ONE row:
+ *   arrears            = SUM(invoices dated before the 1st)
+ *                        - SUM(allocations from payments dated before the 1st)
+ *                        + SUM(tenant deductions dated before the 1st)
+ *   current_month_rent = SUM(invoices for the selected invoice_month/year)
  *   total              = arrears + current_month_rent
- *   paid               = SUM(payments received within the selected month)
+ *   paid               = SUM(raw payment amounts dated in the month)
  *   balance            = total - paid  (may be negative)
+ *
+ *   Arrears subtract allocated money only, while Paid counts raw payment
+ *   amounts (unallocated advances included). Kept as before.
+ *
+ * Routing of each amount to a row (routeRow below):
+ *   1. its lease_id (an invoice's own lease; an allocation follows the
+ *      invoice it pays; a payment's lease_id), if that lease has a row;
+ *   2. otherwise the tenant's ANCHOR row at the amount's property: the
+ *      tenant's row there with the latest start_date (then highest lease id);
+ *   3. amounts with no property_id go to the tenant's latest-starting row in
+ *      the report. Amounts for a property with no row here are not shown.
+ *
+ * Rent
+ *   lease.monthly_rent, counted once per unit: when a unit has several
+ *   lease rows in the month, only the lease live at month end (else the
+ *   last to start) carries Rent; the others return rent = null ("—").
+ *   Vacant rows show the unit's rent.
  *
  * Query-string parameters
  *   month  (required) – 1-12
@@ -28,6 +50,34 @@ import { requirePermission } from "@/app/api/utils/staff";
  *                            literal "unassigned" for properties with
  *                            no assigned officer
  */
+
+const SHORT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+// "2025-11-30" -> "30 Nov"
+function dayMonth(ymd) {
+  const [, m, d] = String(ymd).split("-").map(Number);
+  return `${d} ${SHORT_MONTHS[m - 1] || ""}`;
+}
+
+function toId(v) {
+  if (v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
 export async function GET(request) {
   const perm = await requirePermission(request, "reports");
   if (!perm.ok) return Response.json(perm.body, { status: perm.status });
@@ -64,254 +114,284 @@ export async function GET(request) {
           ? Number(officerIdRaw)
           : null;
 
-    // ----------------------------------------------------------------
-    // Build dynamic WHERE conditions for the base lease set
-    // ----------------------------------------------------------------
-    let paramIdx = 1;
-    const conditions = [];
-    const values = [];
+    const { from: firstDay, to: lastDay } = monthBounds(year, month);
+    const nextFirstDay =
+      month === 12
+        ? monthBounds(year + 1, 1).from
+        : monthBounds(year, month + 1).from;
 
-    conditions.push(`l.status = 'active'`);
+    // ----------------------------------------------------------------
+    // 1. Rows: every unit in scope, joined to each lease live in the month.
+    //    A unit with no live lease comes back once with lease_id NULL.
+    //    Filters stay on the property.
+    // ----------------------------------------------------------------
+    const values = [firstDay, lastDay];
+    const conditions = [];
 
     if (landlordId) {
-      conditions.push(`p.landlord_id = $${paramIdx++}`);
       values.push(landlordId);
+      conditions.push(`p.landlord_id = $${values.length}`);
     }
-
     if (propertyId) {
-      conditions.push(`p.id = $${paramIdx++}`);
       values.push(propertyId);
+      conditions.push(`p.id = $${values.length}`);
     }
-
     if (officerId === "unassigned") {
       conditions.push(`p.assigned_officer_id IS NULL`);
     } else if (officerId) {
-      conditions.push(`p.assigned_officer_id = $${paramIdx++}`);
       values.push(officerId);
+      conditions.push(`p.assigned_officer_id = $${values.length}`);
     }
 
     const whereClause = conditions.length
       ? "WHERE " + conditions.join(" AND ")
       : "";
 
-    // ----------------------------------------------------------------
-    // 1. Get all units (both occupied and vacant) with their lease/tenant info
-    //    scoped by optional landlord / property filters.
-    // ----------------------------------------------------------------
-    const unitsQuery = `
-      SELECT
-        u.id        AS unit_id,
-        u.unit_number,
-        u.property_id,
-        p.property_name,
-        p.landlord_id,
-        la.full_name AS landlord_name,
-        l.id        AS lease_id,
-        l.tenant_id,
-        l.monthly_rent AS lease_monthly_rent,
-        t.full_name AS tenant_name,
-        t.phone AS tenant_phone,
-        COALESCE(u.monthly_rent_ugx, 0) AS unit_monthly_rent,
-        CASE
-          WHEN l.id IS NOT NULL THEN 'Occupied'
-          ELSE 'Vacant'
-        END AS status
-      FROM units u
-      JOIN properties p ON p.id = u.property_id
-      LEFT JOIN landlords la ON la.id = p.landlord_id
-      LEFT JOIN leases l ON l.unit_id = u.id AND l.status = 'active'
-      LEFT JOIN tenants t ON t.id = l.tenant_id
-      ${whereClause.replace("l.status = 'active'", "1=1")}
-      ORDER BY
-        p.property_name,
-        (CASE WHEN u.unit_number ~ '^\d+$' THEN u.unit_number::integer ELSE 999999 END),
-        u.unit_number
-    `;
+    const unitRows = await sql(
+      `SELECT
+         u.id        AS unit_id,
+         u.unit_number,
+         u.property_id,
+         p.property_name,
+         p.landlord_id,
+         la.full_name AS landlord_name,
+         COALESCE(u.monthly_rent_ugx, 0) AS unit_monthly_rent,
+         l.id        AS lease_id,
+         l.tenant_id,
+         l.status    AS lease_status,
+         to_char(l.start_date, 'YYYY-MM-DD') AS lease_start,
+         to_char(l.end_date, 'YYYY-MM-DD')   AS lease_end,
+         l.monthly_rent AS lease_monthly_rent,
+         t.full_name AS tenant_name,
+         t.phone     AS tenant_phone
+       FROM units u
+       JOIN properties p ON p.id = u.property_id
+       LEFT JOIN landlords la ON la.id = p.landlord_id
+       LEFT JOIN (
+         leases l
+         LEFT JOIN tenants t ON t.id = l.tenant_id
+       ) ON l.unit_id = u.id
+         AND ${leaseLiveSql("l", "$1", "$2")}
+         AND COALESCE(t.status, 'active') <> 'archived'
+       ${whereClause}
+       ORDER BY
+         p.property_name,
+         (CASE WHEN u.unit_number ~ '^\\d+$' THEN u.unit_number::integer ELSE 999999 END),
+         u.unit_number,
+         l.start_date,
+         l.id`,
+      values,
+    );
 
-    const units = await sql(unitsQuery, values);
-
-    if (units.length === 0) {
+    if (unitRows.length === 0) {
       return Response.json({ rows: [], month, year });
     }
 
-    const leaseIds = units
-      .filter((u) => u.lease_id !== null)
-      .map((u) => u.lease_id);
-
-    const tenantIds = units
-      .filter((u) => u.tenant_id !== null)
-      .map((u) => u.tenant_id);
-
-    // Map tenant → active lease for this report scope, so per-tenant
-    // opening-balance sums can be attributed to a lease row.
-    const tenantToLease = new Map();
-    for (const u of units) {
-      if (u.tenant_id && u.lease_id) tenantToLease.set(u.tenant_id, u.lease_id);
-    }
-
-    const firstDay = `${year}-${String(month).padStart(2, "0")}-01`;
-    const nextMonth = month === 12 ? 1 : month + 1;
-    const nextYear = month === 12 ? year + 1 : year;
-    const lastDayExclusive = `${nextYear}-${String(nextMonth).padStart(2, "0")}-01`;
-
     // ----------------------------------------------------------------
-    // 2. Current-month invoices  (invoice_month = month, invoice_year = year)
+    // 2. Build display rows, Rent carrier per unit, and routing indexes.
     // ----------------------------------------------------------------
-    let currentMap = {};
-    if (leaseIds.length > 0 && tenantIds.length > 0) {
-      const currentMonthInvoices = await sql(
-        `SELECT
-           COALESCE(i.lease_id, l.id) AS lease_id,
-           COALESCE(SUM(i.amount), 0) AS invoiced
-         FROM invoices i
-         LEFT JOIN leases l ON l.tenant_id = i.tenant_id
-           AND l.id = ANY($1)
-         WHERE (
-           i.lease_id = ANY($1)
-           OR (i.lease_id IS NULL AND i.tenant_id = ANY($2))
-         )
-           AND invoice_month = $3
-           AND invoice_year = $4
-           AND COALESCE(i.is_deleted, false) = false
-           AND COALESCE(i.approval_status, 'approved') = 'approved'
-           AND COALESCE(i.status, '') <> 'void'
-         GROUP BY COALESCE(i.lease_id, l.id)`,
-        [leaseIds, tenantIds, month, year],
-      );
-
-      for (const row of currentMonthInvoices) {
-        if (row.lease_id) {
-          currentMap[row.lease_id] = Number(row.invoiced);
-        }
-      }
-    }
-
-    // ----------------------------------------------------------------
-    // 3. Arrears = tenant-statement closing balance as of the last day
-    //    of the previous month.
-    //      arrears = SUM(invoices before firstDay)
-    //              - SUM(payment allocations before firstDay)
-    //              + SUM(tenant deductions before firstDay)
-    //    Computed per tenant, then attributed to the active lease.
-    // ----------------------------------------------------------------
-    let arrearsMap = {};
-    if (tenantIds.length > 0) {
-      const [obInvoices, obPayments, obDeductions] = await Promise.all([
-        sql(
-          `SELECT tenant_id, COALESCE(SUM(amount), 0) AS total
-           FROM invoices
-           WHERE tenant_id = ANY($1)
-             AND COALESCE(is_deleted, false) = false
-             AND COALESCE(approval_status, 'approved') = 'approved'
-             AND COALESCE(status, '') <> 'void'
-             AND invoice_date < $2::date
-           GROUP BY tenant_id`,
-          [tenantIds, firstDay],
-        ),
-        sql(
-          `SELECT p.tenant_id, COALESCE(SUM(pia.amount_applied), 0) AS total
-           FROM payments p
-           JOIN payment_invoice_allocations pia ON pia.payment_id = p.id
-           WHERE p.tenant_id = ANY($1)
-             AND p.is_reversed = false
-             AND COALESCE(p.approval_status, 'approved') = 'approved'
-             AND p.payment_date < $2::date
-           GROUP BY p.tenant_id`,
-          [tenantIds, firstDay],
-        ),
-        sql(
-          `SELECT tenant_id, COALESCE(SUM(amount), 0) AS total
-           FROM tenant_deductions
-           WHERE tenant_id = ANY($1)
-             AND COALESCE(is_deleted, false) = false
-             AND COALESCE(approval_status, 'approved') = 'approved'
-             AND deduction_date < $2::date
-           GROUP BY tenant_id`,
-          [tenantIds, firstDay],
-        ),
-      ]);
-
-      const perTenant = new Map();
-      const bucket = (tid) => {
-        let b = perTenant.get(tid);
-        if (!b) {
-          b = { inv: 0, pay: 0, ded: 0 };
-          perTenant.set(tid, b);
-        }
-        return b;
-      };
-      for (const r of obInvoices) bucket(r.tenant_id).inv = Number(r.total);
-      for (const r of obPayments) bucket(r.tenant_id).pay = Number(r.total);
-      for (const r of obDeductions) bucket(r.tenant_id).ded = Number(r.total);
-
-      for (const [tid, { inv, pay, ded }] of perTenant.entries()) {
-        const leaseId = tenantToLease.get(tid);
-        if (leaseId) arrearsMap[leaseId] = inv - pay + ded;
-      }
-    }
-
-    // ----------------------------------------------------------------
-    // 4. Payments received during the selected month
-    //    All payments per tenant_id, regardless of allocation to invoices.
-    // ----------------------------------------------------------------
-    let paymentsMap = {};
-    if (tenantIds.length > 0) {
-      const paymentsRows = await sql(
-        `SELECT
-           tenant_id,
-           COALESCE(SUM(amount), 0) AS total_paid
-         FROM payments
-         WHERE tenant_id = ANY($1)
-           AND is_reversed = false
-           AND COALESCE(approval_status, 'approved') = 'approved'
-           AND payment_date >= $2::date
-           AND payment_date <  $3::date
-         GROUP BY tenant_id`,
-        [tenantIds, firstDay, lastDayExclusive],
-      );
-
-      for (const row of paymentsRows) {
-        paymentsMap[row.tenant_id] = Number(row.total_paid);
-      }
-    }
-
-    // ----------------------------------------------------------------
-    // 5. Assemble rows
-    // ----------------------------------------------------------------
-    const rows = units.map((u) => {
-      const isOccupied = u.status === "Occupied";
-      const arrears = isOccupied ? arrearsMap[u.lease_id] || 0 : 0;
-      const currentMonthRent = isOccupied ? currentMap[u.lease_id] || 0 : 0;
-      const total = arrears + currentMonthRent;
-      const paid = isOccupied ? paymentsMap[u.tenant_id] || 0 : 0;
-      const balance = total - paid;
-
-      const rent = isOccupied
-        ? Number(u.lease_monthly_rent || 0)
-        : Number(u.unit_monthly_rent || 0);
-
+    const rows = unitRows.map((u) => {
+      const leaseId = toId(u.lease_id);
       return {
-        lease_id: u.lease_id,
-        tenant_id: u.tenant_id,
-        tenant_name: u.tenant_name || "—",
-        tenant_phone: u.tenant_phone || "—",
-        unit_id: u.unit_id,
+        lease_id: leaseId,
+        tenant_id: toId(u.tenant_id),
+        tenant_name: leaseId ? u.tenant_name || "—" : "—",
+        tenant_phone: leaseId ? u.tenant_phone || "—" : "—",
+        unit_id: toId(u.unit_id),
         unit_number: u.unit_number,
-        property_id: u.property_id,
+        property_id: toId(u.property_id),
         property_name: u.property_name,
-        landlord_id: u.landlord_id,
+        landlord_id: toId(u.landlord_id),
         landlord_name: u.landlord_name,
-        status: u.status,
-        rent,
-        arrears,
-        current_month_rent: currentMonthRent,
-        total,
-        paid,
-        balance,
+        lease_start: u.lease_start || null,
+        lease_end: u.lease_end || null,
+        status: "Vacant",
+        rent: leaseId ? null : Number(u.unit_monthly_rent || 0),
+        arrears: 0,
+        current_month_rent: 0,
+        total: 0,
+        paid: 0,
+        balance: 0,
+        // internal
+        _leaseStatus: u.lease_status,
+        _leaseRent: Number(u.lease_monthly_rent || 0),
       };
     });
 
-    return Response.json({ rows, month, year });
+    // Status labels.
+    for (const r of rows) {
+      if (!r.lease_id) continue;
+      const parts = [];
+      if (r.lease_start && r.lease_start >= firstDay) {
+        parts.push(`From ${dayMonth(r.lease_start)}`);
+      }
+      if (
+        r._leaseStatus !== "active" &&
+        r.lease_end &&
+        r.lease_end >= firstDay &&
+        r.lease_end <= lastDay
+      ) {
+        parts.push(`Left ${dayMonth(r.lease_end)}`);
+      }
+      r.status = parts.length ? parts.join(" · ") : "Occupied";
+    }
+
+    // Order for "latest start wins": start_date, then lease id.
+    const later = (a, b) =>
+      a.lease_start !== b.lease_start
+        ? a.lease_start > b.lease_start
+        : a.lease_id > b.lease_id;
+
+    // Rent: one carrier per unit — the lease live at month end, else the
+    // last to start.
+    const liveAtEnd = (r) => r._leaseStatus === "active" || r.lease_end >= lastDay;
+    const carrierByUnit = new Map();
+    for (const r of rows) {
+      if (!r.lease_id) continue;
+      const cur = carrierByUnit.get(r.unit_id);
+      if (
+        !cur ||
+        (liveAtEnd(r) && !liveAtEnd(cur)) ||
+        (liveAtEnd(r) === liveAtEnd(cur) && later(r, cur))
+      ) {
+        carrierByUnit.set(r.unit_id, r);
+      }
+    }
+    for (const r of carrierByUnit.values()) r.rent = r._leaseRent;
+
+    // Routing indexes.
+    const rowByLease = new Map();
+    const anchorByTenantProperty = new Map();
+    const anchorByTenant = new Map();
+    for (const r of rows) {
+      if (!r.lease_id) continue;
+      rowByLease.set(r.lease_id, r);
+      if (r.tenant_id === null) continue;
+      const tpKey = `${r.tenant_id}:${r.property_id}`;
+      const tp = anchorByTenantProperty.get(tpKey);
+      if (!tp || later(r, tp)) anchorByTenantProperty.set(tpKey, r);
+      const t = anchorByTenant.get(r.tenant_id);
+      if (!t || later(r, t)) anchorByTenant.set(r.tenant_id, r);
+    }
+
+    // Each amount goes to exactly one row (or none, if outside the report).
+    const routeRow = (leaseIdRaw, tenantIdRaw, propertyIdRaw) => {
+      const lid = toId(leaseIdRaw);
+      if (lid !== null && rowByLease.has(lid)) return rowByLease.get(lid);
+      const tid = toId(tenantIdRaw);
+      if (tid === null) return null;
+      const pid = toId(propertyIdRaw);
+      if (pid !== null) return anchorByTenantProperty.get(`${tid}:${pid}`) || null;
+      return anchorByTenant.get(tid) || null;
+    };
+
+    const tenantIds = [...anchorByTenant.keys()];
+
+    // ----------------------------------------------------------------
+    // 3. Money, grouped by (lease_id, tenant_id, property_id) so each group
+    //    is routed once.
+    // ----------------------------------------------------------------
+    if (tenantIds.length > 0) {
+      const [obInvoices, obAllocations, obDeductions, monthInvoices, monthPayments] =
+        await Promise.all([
+          // Invoices before the month (arrears +)
+          sql(
+            `SELECT lease_id, tenant_id, property_id,
+                    COALESCE(SUM(amount), 0) AS total
+             FROM invoices
+             WHERE tenant_id = ANY($1)
+               AND COALESCE(is_deleted, false) = false
+               AND COALESCE(approval_status, 'approved') = 'approved'
+               AND COALESCE(status, '') <> 'void'
+               AND invoice_date < $2::date
+             GROUP BY lease_id, tenant_id, property_id`,
+            [tenantIds, firstDay],
+          ),
+          // Allocations from payments before the month (arrears -),
+          // keyed by the invoice they pay.
+          sql(
+            `SELECT i.lease_id, i.tenant_id, i.property_id,
+                    COALESCE(SUM(pia.amount_applied), 0) AS total
+             FROM payments p
+             JOIN payment_invoice_allocations pia ON pia.payment_id = p.id
+             JOIN invoices i ON i.id = pia.invoice_id
+             WHERE i.tenant_id = ANY($1)
+               AND p.is_reversed = false
+               AND COALESCE(p.approval_status, 'approved') = 'approved'
+               AND p.payment_date < $2::date
+             GROUP BY i.lease_id, i.tenant_id, i.property_id`,
+            [tenantIds, firstDay],
+          ),
+          // Tenant deductions before the month (arrears +)
+          sql(
+            `SELECT tenant_id, property_id,
+                    COALESCE(SUM(amount), 0) AS total
+             FROM tenant_deductions
+             WHERE tenant_id = ANY($1)
+               AND COALESCE(is_deleted, false) = false
+               AND COALESCE(approval_status, 'approved') = 'approved'
+               AND deduction_date < $2::date
+             GROUP BY tenant_id, property_id`,
+            [tenantIds, firstDay],
+          ),
+          // The month's invoices (no join: each invoice counted once)
+          sql(
+            `SELECT lease_id, tenant_id, property_id,
+                    COALESCE(SUM(amount), 0) AS total
+             FROM invoices
+             WHERE tenant_id = ANY($1)
+               AND invoice_month = $2
+               AND invoice_year = $3
+               AND COALESCE(is_deleted, false) = false
+               AND COALESCE(approval_status, 'approved') = 'approved'
+               AND COALESCE(status, '') <> 'void'
+             GROUP BY lease_id, tenant_id, property_id`,
+            [tenantIds, month, year],
+          ),
+          // Payments received in the month (raw amounts)
+          sql(
+            `SELECT lease_id, tenant_id, property_id,
+                    COALESCE(SUM(amount), 0) AS total
+             FROM payments
+             WHERE tenant_id = ANY($1)
+               AND is_reversed = false
+               AND COALESCE(approval_status, 'approved') = 'approved'
+               AND payment_date >= $2::date
+               AND payment_date <  $3::date
+             GROUP BY lease_id, tenant_id, property_id`,
+            [tenantIds, firstDay, nextFirstDay],
+          ),
+        ]);
+
+      const apply = (groups, field, sign, hasLease = true) => {
+        for (const g of groups) {
+          const row = routeRow(
+            hasLease ? g.lease_id : null,
+            g.tenant_id,
+            g.property_id,
+          );
+          if (row) row[field] += sign * Number(g.total || 0);
+        }
+      };
+
+      apply(obInvoices, "arrears", 1);
+      apply(obAllocations, "arrears", -1);
+      apply(obDeductions, "arrears", 1, false);
+      apply(monthInvoices, "current_month_rent", 1);
+      apply(monthPayments, "paid", 1);
+    }
+
+    // ----------------------------------------------------------------
+    // 4. Totals per row; drop internal fields.
+    // ----------------------------------------------------------------
+    const out = rows.map((r) => {
+      const { _leaseStatus, _leaseRent, ...rest } = r;
+      rest.total = rest.arrears + rest.current_month_rent;
+      rest.balance = rest.total - rest.paid;
+      return rest;
+    });
+
+    return Response.json({ rows: out, month, year });
   } catch (error) {
     console.error("GET /api/reports/payment-status error:", error);
     return Response.json(
