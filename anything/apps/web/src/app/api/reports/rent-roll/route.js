@@ -62,6 +62,7 @@ export async function GET(request) {
         LEFT JOIN tenants t ON t.id = le.tenant_id
         WHERE le.unit_id IN (SELECT id FROM units WHERE property_id = $1)
           AND ${leaseLiveSql("le", "$2", "$2")}
+          AND COALESCE(t.status, 'active') <> 'archived'
         ORDER BY le.unit_id, le.start_date DESC, le.id DESC
       ),
       unit_balances AS (

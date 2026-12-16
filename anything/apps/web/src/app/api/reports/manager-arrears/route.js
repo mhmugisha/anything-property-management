@@ -63,13 +63,16 @@ export async function GET(request) {
     const values = [];
 
     // Lease filter. With a date range: the lease was live at any time in it,
-    // so a tenant terminated later (or within the range) still shows. With
-    // no range this is a today view: only leases active now.
+    // so a tenant terminated later (or within the range) still shows;
+    // archived tenants stay hidden. With no range this is a today view: only leases active now.
     if (fromDate || toDate) {
       values.push(fromDate || OPEN_FROM, toDate || OPEN_TO);
       const live = leaseLiveSql("l", `$${values.length - 1}`, `$${values.length}`);
       conditions.push(
-        `EXISTS (SELECT 1 FROM leases l WHERE l.id = i.lease_id AND ${live})`,
+        `EXISTS (SELECT 1 FROM leases l
+                 LEFT JOIN tenants lt ON lt.id = l.tenant_id
+                 WHERE l.id = i.lease_id AND ${live}
+                   AND COALESCE(lt.status, 'active') <> 'archived')`,
       );
     } else {
       conditions.push(
