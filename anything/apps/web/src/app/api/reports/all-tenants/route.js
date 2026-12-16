@@ -1,5 +1,10 @@
 import sql from "@/app/api/utils/sql";
 import { requirePermission } from "@/app/api/utils/staff";
+import {
+  leaseLiveSql,
+  OPEN_FROM,
+  OPEN_TO,
+} from "@/app/api/utils/leases/leasePeriod";
 
 export async function GET(request) {
   const perm = await requirePermission(request, "reports");
@@ -11,6 +16,21 @@ export async function GET(request) {
     const propertyId = searchParams.get("propertyId");
     const fromDate = searchParams.get("fromDate");
     const toDate = searchParams.get("toDate");
+
+    const params = [];
+    let paramIndex = 1;
+
+    // With a date range: tenants whose lease was live at any time in it,
+    // including leases terminated since. Without one: today's listing,
+    // tenants with their active lease (if any). Archived tenants are
+    // excluded either way (t.status = 'active').
+    const hasRange = Boolean(fromDate || toDate);
+    let leaseJoin = "LEFT JOIN leases l ON l.tenant_id = t.id AND l.status = 'active'";
+    if (hasRange) {
+      params.push(fromDate || OPEN_FROM, toDate || OPEN_TO);
+      leaseJoin = `JOIN leases l ON l.tenant_id = t.id AND ${leaseLiveSql("l", "$1", "$2")}`;
+      paramIndex = 3;
+    }
 
     let query = `
       SELECT 
@@ -24,15 +44,12 @@ export async function GET(request) {
         ll.id as landlord_id,
         ll.full_name as landlord_name
       FROM tenants t
-      LEFT JOIN leases l ON l.tenant_id = t.id AND l.status = 'active'
+      ${leaseJoin}
       LEFT JOIN units u ON u.id = l.unit_id
       LEFT JOIN properties p ON p.id = u.property_id
       LEFT JOIN landlords ll ON ll.id = p.landlord_id
       WHERE t.status = 'active'
     `;
-
-    const params = [];
-    let paramIndex = 1;
 
     if (landlordId) {
       query += ` AND ll.id = $${paramIndex}`;
@@ -43,18 +60,6 @@ export async function GET(request) {
     if (propertyId) {
       query += ` AND p.id = $${paramIndex}`;
       params.push(Number(propertyId));
-      paramIndex++;
-    }
-
-    if (fromDate) {
-      query += ` AND l.start_date >= $${paramIndex}`;
-      params.push(fromDate);
-      paramIndex++;
-    }
-
-    if (toDate) {
-      query += ` AND l.start_date <= $${paramIndex}`;
-      params.push(toDate);
       paramIndex++;
     }
 

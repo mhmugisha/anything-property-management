@@ -1,5 +1,6 @@
 import sql from "@/app/api/utils/sql";
 import { requirePermission } from "@/app/api/utils/staff";
+import { leaseLiveSql } from "@/app/api/utils/leases/leasePeriod";
 
 export async function GET(request) {
   const perm = await requirePermission(request, "properties");
@@ -39,11 +40,14 @@ export async function GET(request) {
       return Response.json({ error: "Property not found" }, { status: 404 });
     }
 
-    // Fetch all units for this property, along with active lease info as of the given date
-    // and balance = SUM(invoices due) - SUM(payments applied) up to asOfDate
+    // Fetch all units for this property, with the lease that was live on the
+    // as-of date (including one terminated later), and
+    // balance = SUM(invoices due) - SUM(payments applied) up to asOfDate.
+    // One lease per unit: on a handover day (old lease ends, new one starts)
+    // the lease starting latest wins, then the highest id.
     const unitRows = await sql(
       `WITH active_leases AS (
-        SELECT
+        SELECT DISTINCT ON (le.unit_id)
           le.id AS lease_id,
           le.unit_id,
           le.tenant_id,
@@ -57,9 +61,9 @@ export async function GET(request) {
         FROM leases le
         LEFT JOIN tenants t ON t.id = le.tenant_id
         WHERE le.unit_id IN (SELECT id FROM units WHERE property_id = $1)
-          AND le.status = 'active'
-          AND le.start_date <= $2::date
-          AND le.end_date >= $2::date
+          AND ${leaseLiveSql("le", "$2", "$2")}
+          AND COALESCE(t.status, 'active') <> 'archived'
+        ORDER BY le.unit_id, le.start_date DESC, le.id DESC
       ),
       unit_balances AS (
         SELECT
@@ -91,7 +95,7 @@ export async function GET(request) {
       LEFT JOIN unit_balances ub ON ub.unit_id = u.id
       WHERE u.property_id = $1
       ORDER BY 
-        (CASE WHEN u.unit_number ~ '^\d+$' THEN u.unit_number::integer ELSE 999999 END),
+        (CASE WHEN u.unit_number ~ '^\\d+$' THEN u.unit_number::integer ELSE 999999 END),
         u.unit_number`,
       [pid, asOfDate],
     );

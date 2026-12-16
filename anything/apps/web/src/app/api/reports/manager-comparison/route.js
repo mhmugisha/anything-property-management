@@ -1,5 +1,10 @@
 import sql from "@/app/api/utils/sql";
 import { requirePermission } from "@/app/api/utils/staff";
+import {
+  leaseLiveSql,
+  OPEN_FROM,
+  OPEN_TO,
+} from "@/app/api/utils/leases/leasePeriod";
 
 /**
  * Manager Comparison Report
@@ -15,7 +20,7 @@ import { requirePermission } from "@/app/api/utils/staff";
  *   status <> 'void'
  *   AND COALESCE(is_deleted, false) = false
  *   AND COALESCE(approval_status, 'approved') = 'approved'
- *   AND lease is active
+ *   AND lease is active (no date range) or was live in the range (see leasePeriod.js)
  *   AND invoice_date in [fromDate, toDate] (when provided)
  *
  * Query params:
@@ -35,9 +40,26 @@ export async function GET(request) {
       "i.status <> 'void'",
       "COALESCE(i.is_deleted, false) = false",
       "COALESCE(i.approval_status, 'approved') = 'approved'",
-      "EXISTS (SELECT 1 FROM leases l WHERE l.id = i.lease_id AND l.status = 'active')",
     ];
     const values = [];
+
+    // Lease filter. With a date range: the lease was live at any time in it,
+    // so a tenant terminated later (or within the range) still shows;
+    // archived tenants stay hidden. With no range this is a today view: only leases active now.
+    if (fromDate || toDate) {
+      values.push(fromDate || OPEN_FROM, toDate || OPEN_TO);
+      const live = leaseLiveSql("l", `$${values.length - 1}`, `$${values.length}`);
+      conditions.push(
+        `EXISTS (SELECT 1 FROM leases l
+                 LEFT JOIN tenants lt ON lt.id = l.tenant_id
+                 WHERE l.id = i.lease_id AND ${live}
+                   AND COALESCE(lt.status, 'active') <> 'archived')`,
+      );
+    } else {
+      conditions.push(
+        "EXISTS (SELECT 1 FROM leases l WHERE l.id = i.lease_id AND l.status = 'active')",
+      );
+    }
 
     if (fromDate) {
       values.push(fromDate);
