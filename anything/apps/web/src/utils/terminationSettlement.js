@@ -90,12 +90,16 @@ export function checkDepositSettled({
   };
 }
 
-/** Credit: balance must equal refunded + written off. */
+/**
+ * Credit: balance must equal refunded + written off. A refund needs a
+ * cash/bank account, a write-off an income account.
+ */
 export function checkCreditSettled({
   balance = 0,
   refunded = 0,
   writtenOff = 0,
   hasRefundAccount = false,
+  hasWriteoffAccount = false,
 } = {}) {
   const b = round2(balance);
   const r = round2(refunded);
@@ -109,6 +113,9 @@ export function checkCreditSettled({
     problems.push(
       `Credit refund of ${formatUGX(r)} needs a cash/bank account.`,
     );
+  }
+  if (w > SETTLE_TOLERANCE && !hasWriteoffAccount) {
+    problems.push(`Credit write-off of ${formatUGX(w)} needs an income account.`);
   }
 
   const remainder = round2(b - r - w);

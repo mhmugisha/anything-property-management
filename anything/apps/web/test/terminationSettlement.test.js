@@ -100,10 +100,22 @@ describe("checkCreditSettled", () => {
     ).toBe(true);
   });
 
-  it("full write-off needs no account", () => {
+  it("full write-off with an income account is settled", () => {
     expect(
-      checkCreditSettled({ balance: 120000, writtenOff: 120000 }).settled,
+      checkCreditSettled({
+        balance: 120000,
+        writtenOff: 120000,
+        hasWriteoffAccount: true,
+      }).settled,
     ).toBe(true);
+  });
+
+  it("a write-off with no income account is not settled", () => {
+    const r = checkCreditSettled({ balance: 30000, writtenOff: 30000 });
+    expect(r.settled).toBe(false);
+    expect(r.problems).toEqual([
+      "Credit write-off of UGX 30,000 needs an income account.",
+    ]);
   });
 
   it("split adding up to the balance is settled", () => {
@@ -112,6 +124,31 @@ describe("checkCreditSettled", () => {
         balance: 120000.5,
         refunded: 100000,
         writtenOff: 20000.5,
+        hasRefundAccount: true,
+        hasWriteoffAccount: true,
+      }).settled,
+    ).toBe(true);
+  });
+
+  it("the write-off part of a split needs an income account", () => {
+    const r = checkCreditSettled({
+      balance: 120000,
+      refunded: 90000,
+      writtenOff: 30000,
+      hasRefundAccount: true,
+    });
+    expect(r.settled).toBe(false);
+    expect(r.problems).toEqual([
+      "Credit write-off of UGX 30,000 needs an income account.",
+    ]);
+  });
+
+  it("zero write-off needs no income account", () => {
+    expect(
+      checkCreditSettled({
+        balance: 120000,
+        refunded: 120000,
+        writtenOff: 0,
         hasRefundAccount: true,
       }).settled,
     ).toBe(true);

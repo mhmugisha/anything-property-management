@@ -153,6 +153,8 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
     refund_account_id: "",
     // Split: amount refunded; the rest is written off.
     refund_amount: "",
+    // Income account the write-off (or the write-off part of a split) goes to.
+    writeoff_account_id: "",
     transaction_date: today,
   });
   const [submitError, setSubmitError] = useState(null);
@@ -271,6 +273,17 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
   const creditRefund = creditSplit.ok ? creditSplit.refund : 0;
   const creditWriteoff = creditSplit.ok ? creditSplit.writeoff : 0;
 
+  // "4xxx – Name" of the chosen write-off income account, for the summary.
+  const writeoffAccount =
+    creditWriteoff > 0 && prepaymentForm.writeoff_account_id
+      ? (summary?.income_accounts || []).find(
+          (a) => String(a.id) === String(prepaymentForm.writeoff_account_id),
+        )
+      : null;
+  const writeoffAccountLabel = writeoffAccount
+    ? `${writeoffAccount.account_code} – ${writeoffAccount.account_name}`
+    : null;
+
   // Mark's rule: deposit to 0, credit to 0, a decision on every invoice.
   // Same check the server runs before it ends the lease.
   const settlement = checkTerminationSettlement({
@@ -287,6 +300,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
       refunded: creditRefund,
       writtenOff: creditWriteoff,
       hasRefundAccount: !!prepaymentForm.refund_account_id,
+      hasWriteoffAccount: !!prepaymentForm.writeoff_account_id,
     },
     invoices: {
       unpaid: unpaidAfterDeposit.map((inv) => ({
@@ -369,6 +383,10 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
         refund_account_id:
           creditRefund > 0 && prepaymentForm.refund_account_id
             ? Number(prepaymentForm.refund_account_id)
+            : null,
+        writeoff_account_id:
+          creditWriteoff > 0 && prepaymentForm.writeoff_account_id
+            ? Number(prepaymentForm.writeoff_account_id)
             : null,
         ...(prepaymentForm.action === "split"
           ? { refund_amount: creditRefund }
@@ -882,7 +900,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                             Write off
                           </div>
                           <div className="text-xs text-slate-500">
-                            DR Tenant Prepayments / CR Retained Earnings
+                            DR Tenant Prepayments / CR the income account you choose
                           </div>
                         </div>
                       </label>
@@ -966,6 +984,32 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                     </div>
                   )}
 
+                  {creditWriteoff > 0 && (
+                    <div>
+                      <label className="block text-xs text-slate-600 mb-1">
+                        Write off to (income account){" "}
+                        <span className="text-rose-500">*</span>
+                      </label>
+                      <select
+                        value={prepaymentForm.writeoff_account_id}
+                        onChange={(e) =>
+                          setPrepaymentForm((f) => ({
+                            ...f,
+                            writeoff_account_id: e.target.value,
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300 bg-white"
+                      >
+                        <option value="">— Select account —</option>
+                        {(summary?.income_accounts || []).map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.account_code} – {a.account_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div>
                     <label className="block text-xs text-slate-600 mb-1">
                       Transaction date
@@ -1009,7 +1053,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                       text={
                         !hasPositivePrepayment
                           ? "None → 0"
-                          : `${fmt(prepaymentBalance)} → refunded ${fmt(prepaymentForm.refund_account_id ? creditRefund : 0)}, written off ${fmt(creditWriteoff)} → ${fmt(settlement.credit.settled ? 0 : prepaymentBalance - (prepaymentForm.refund_account_id ? creditRefund : 0) - creditWriteoff)}`
+                          : `${fmt(prepaymentBalance)} → refunded ${fmt(prepaymentForm.refund_account_id ? creditRefund : 0)}, written off ${fmt(prepaymentForm.writeoff_account_id ? creditWriteoff : 0)}${writeoffAccountLabel ? ` to ${writeoffAccountLabel}` : ""} → ${fmt(settlement.credit.settled ? 0 : prepaymentBalance - (prepaymentForm.refund_account_id ? creditRefund : 0) - (prepaymentForm.writeoff_account_id ? creditWriteoff : 0))}`
                       }
                       problem={
                         !creditSplit.ok
@@ -1086,7 +1130,9 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                         <span className="font-medium text-slate-800">
                           {[
                             creditRefund > 0 ? `Refund UGX ${fmt(creditRefund)}` : null,
-                            creditWriteoff > 0 ? `Write off UGX ${fmt(creditWriteoff)}` : null,
+                            creditWriteoff > 0
+                              ? `Write off UGX ${fmt(creditWriteoff)}${writeoffAccountLabel ? ` to ${writeoffAccountLabel}` : ""}`
+                              : null,
                           ]
                             .filter(Boolean)
                             .join(" + ") || "—"}

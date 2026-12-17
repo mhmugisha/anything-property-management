@@ -210,12 +210,10 @@ export async function POST(request, { params: { id } }) {
       : [];
     const leasePropertyId = toNumber(leasePropertyRows?.[0]?.property_id);
 
-    const [prepaymentAcctId, depositPayableAcctId, retainedEarningsAcctId] =
-      await Promise.all([
-        getAccountIdByCode("2150"),
-        getAccountIdByCode("2200"),
-        getAccountIdByCode("3200"),
-      ]);
+    const [prepaymentAcctId, depositPayableAcctId] = await Promise.all([
+      getAccountIdByCode("2150"),
+      getAccountIdByCode("2200"),
+    ]);
 
     const tenantRow = await sql`
       SELECT full_name FROM tenants WHERE id = ${tenantId} LIMIT 1
@@ -252,14 +250,15 @@ export async function POST(request, { params: { id } }) {
         { status: 500 },
       );
     }
-    if (prepayWriteoffAmount > 0 && !retainedEarningsAcctId) {
-      return Response.json(
-        { error: "Retained Earnings (3200) account is not set up" },
-        { status: 500 },
-      );
-    }
+    // The write-off goes to an income account the user chooses (like the
+    // deposit deduction), not to Retained Earnings.
+    const prepayWriteoffAccountId =
+      prepayWriteoffAmount > 0
+        ? toNumber(prepaymentHandling?.writeoff_account_id)
+        : null;
     const postPrepayRefund = prepayRefundAmount > 0 && !!prepayRefundAccountId;
-    const postPrepayWriteoff = prepayWriteoffAmount > 0;
+    const postPrepayWriteoff =
+      prepayWriteoffAmount > 0 && !!prepayWriteoffAccountId;
 
     // ── Deposit (server-computed, same helper as the preview) ──────────────
     // Order (Mark's ruling): the deposit pays this lease's unpaid rent first,
@@ -386,6 +385,7 @@ export async function POST(request, { params: { id } }) {
         balance: prepaymentBalance,
         refunded: prepayRefundAmount,
         writtenOff: prepayWriteoffAmount,
+        hasWriteoffAccount: !!prepayWriteoffAccountId,
         hasRefundAccount: !!prepayRefundAccountId,
       },
       invoices: { unpaid: unpaidAfterDeposit, decisions: invoiceDecisions },
@@ -403,7 +403,7 @@ export async function POST(request, { params: { id } }) {
 
     // ── User-chosen accounts: type, lock and available-funds checks ────────
     // Only the accounts the user picks are checked. The fixed system accounts
-    // (2200, 2150, 3200) are not.
+    // (2200, 2150) are not.
     const refundTotals = new Map();
     if (postDepositRefund) {
       const err = await checkChosenAccount(refundAccountId, {
@@ -430,6 +430,13 @@ export async function POST(request, { params: { id } }) {
       const err = await checkChosenAccount(deductionIncomeAccountId, {
         type: "Income",
         label: "deposit deduction income account",
+      });
+      if (err) return Response.json(err.body, { status: err.status });
+    }
+    if (postPrepayWriteoff) {
+      const err = await checkChosenAccount(prepayWriteoffAccountId, {
+        type: "Income",
+        label: "credit write-off income account",
       });
       if (err) return Response.json(err.body, { status: err.status });
     }
@@ -702,7 +709,7 @@ export async function POST(request, { params: { id } }) {
             `Prepayment write-off - ${tenantName} (PREPAY-WRITEOFF-${leaseId})`,
             `PREPAY-WRITEOFF-${leaseId}`,
             prepaymentAcctId,
-            retainedEarningsAcctId,
+            prepayWriteoffAccountId,
             prepayWriteoffAmount,
             perm.staff.id,
             leaseId,
@@ -859,6 +866,7 @@ export async function POST(request, { params: { id } }) {
         refunded: postPrepayRefund ? prepayRefundAmount : 0,
         refund_account_id: postPrepayRefund ? prepayRefundAccountId : null,
         written_off: postPrepayWriteoff ? prepayWriteoffAmount : 0,
+        writeoff_account_id: postPrepayWriteoff ? prepayWriteoffAccountId : null,
         left: 0,
       },
       invoices: {
