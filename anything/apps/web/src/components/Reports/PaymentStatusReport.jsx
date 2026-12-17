@@ -66,6 +66,7 @@ function emptyTotals() {
     currentMonth: 0,
     total: 0,
     paid: 0,
+    paidFromDeposit: 0,
     balance: 0,
   };
 }
@@ -76,6 +77,7 @@ function addToTotals(acc, r) {
   acc.currentMonth += displayAmount(r.current_month_rent);
   acc.total += displayAmount(r.total);
   acc.paid += displayAmount(r.paid);
+  acc.paidFromDeposit += displayAmount(r.paid_from_deposit);
   acc.balance += displayAmount(r.balance);
 }
 
@@ -271,6 +273,7 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
       [monthKey]: "",
       Total: "",
       Paid: "",
+      "Paid from deposit": "",
       Balance: "",
     });
     const sumRow = (label, t) => ({
@@ -280,6 +283,7 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
       [monthKey]: t.currentMonth,
       Total: t.total,
       Paid: t.paid,
+      "Paid from deposit": t.paidFromDeposit,
       Balance: t.balance,
     });
 
@@ -301,6 +305,7 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
           [monthKey]: displayAmount(r.current_month_rent),
           Total: displayAmount(r.total),
           Paid: displayAmount(r.paid),
+          "Paid from deposit": displayAmount(r.paid_from_deposit),
           Balance: displayAmount(r.balance),
         });
       }
@@ -644,6 +649,7 @@ function ReportTable({
                   </td>
                   <td className="py-2 pr-3 text-right text-emerald-700">
                     {formatCurrencyUGX(r.paid)}
+                    <DepositNote amount={r.paid_from_deposit} />
                   </td>
                   <td className="py-2 pr-3 text-right font-semibold text-slate-900">
                     {formatCurrencyUGX(r.balance)}
@@ -677,6 +683,18 @@ function ReportTable({
   );
 }
 
+// Paid includes invoices settled from the security deposit (no new cash);
+// say how much, under the figure.
+function DepositNote({ amount }) {
+  const n = displayAmount(amount);
+  if (!n) return null;
+  return (
+    <div className="text-[11px] font-normal text-amber-700 whitespace-nowrap">
+      incl. deposit {formatCurrencyUGX(n)}
+    </div>
+  );
+}
+
 function AmountCells({ totals, weight }) {
   return (
     <>
@@ -694,6 +712,7 @@ function AmountCells({ totals, weight }) {
       </td>
       <td className={`py-2 pr-3 text-right ${weight} text-emerald-700`}>
         {formatCurrencyUGX(totals.paid)}
+        <DepositNote amount={totals.paidFromDeposit} />
       </td>
       <td className={`py-2 pr-3 text-right ${weight} text-slate-900`}>
         {formatCurrencyUGX(totals.balance)}

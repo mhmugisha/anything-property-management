@@ -1,4 +1,5 @@
 import sql from "@/app/api/utils/sql";
+import { depositBalanceSql } from "@/app/api/utils/leases/depositBalanceSql";
 
 function toNumber(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -301,8 +302,11 @@ export async function checkExpenseBudgetForPosting({
 
 /**
  * Security deposit still held for a lease (account 2200): deposits and
- * adjustments for the lease, minus any refund/forfeiture already posted at
- * termination. A lease that has been settled therefore reads 0.
+ * adjustments for the lease, minus refunds (during the lease or at
+ * termination), forfeitures, and deposit applications to invoices (payments
+ * with payment_method 'security_deposit', GL source_type 'payment', Dr 2200).
+ * A lease that has been settled therefore reads 0. See
+ * utils/leases/depositBalanceSql.js for the exact row rules.
  */
 export async function getLeaseDepositBalance(leaseId) {
   const id = toNumber(leaseId);
@@ -311,16 +315,7 @@ export async function getLeaseDepositBalance(leaseId) {
   if (!acctId) return 0;
 
   const rows = await sql(
-    `SELECT
-       COALESCE(SUM(CASE WHEN credit_account_id = $1 THEN amount ELSE 0 END), 0)
-       - COALESCE(SUM(CASE WHEN debit_account_id = $1 THEN amount ELSE 0 END), 0)
-       AS balance
-     FROM transactions
-     WHERE (debit_account_id = $1 OR credit_account_id = $1)
-       AND source_id = $2
-       AND source_type IN ('security_deposit', 'security_deposit_adjustment',
-                           'security_deposit_refund', 'security_deposit_forfeiture')
-       AND COALESCE(is_deleted, false) = false`,
+    `SELECT ${depositBalanceSql("$1::int", "$2::int")} AS balance`,
     [acctId, id],
   );
   return Number(rows?.[0]?.balance || 0);

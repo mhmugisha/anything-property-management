@@ -14,6 +14,10 @@ import { fetchJson, putJson, deleteJson } from "@/utils/api";
 import { formatCurrencyUGX } from "@/utils/formatCurrency";
 import PrintPreviewButtons from "@/components/PrintPreviewButtons";
 import DatePopoverInput from "@/components/DatePopoverInput";
+import {
+  DEPOSIT_EDIT_BLOCKED_MESSAGE,
+  isDepositApplication,
+} from "@/utils/paymentMethod";
 
 
 // Source-record edits (deductions, payouts, payments, deposits) are offered on
@@ -301,6 +305,9 @@ export default function AccountStatementPage({ params }) {
         setAmount(p.amount != null ? String(p.amount) : "");
         setPaymentMethod(p.payment_method || "");
         setNotes(p.notes || "");
+        if (isDepositApplication(p)) {
+          setFormError(DEPOSIT_EDIT_BLOCKED_MESSAGE);
+        }
         return;
       }
 

@@ -1,5 +1,9 @@
 import { useCallback } from "react";
-import { INITIAL_TENANT, INITIAL_LEASE } from "@/utils/tenantConstants";
+import {
+  INITIAL_TENANT,
+  INITIAL_LEASE,
+  isDepositReduction,
+} from "@/utils/tenantConstants";
 
 const OPEN_ENDED_END_DATE_CUTOFF = "2099-01-01";
 
@@ -106,6 +110,7 @@ export function useTenantFormHandlers({
           activeLease.deposit_amount !== undefined
             ? String(activeLease.deposit_amount)
             : "",
+        original_deposit_amount: Number(activeLease.deposit_amount || 0),
         billing_day: Number(activeLease.billing_day || 1),
         auto_renew: activeLease.auto_renew === true,
       });
@@ -198,6 +203,9 @@ export function useTenantFormHandlers({
     }
 
     if (isEditing && selectedTenantId) {
+      // The form shows the reason inline and disables Save; never send it.
+      if (isDepositReduction(leaseForm)) return;
+
       // Save tenant first
       updateTenantMutation.mutate(
         { id: selectedTenantId, payload: tenantPayload },

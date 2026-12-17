@@ -1,5 +1,6 @@
 import sql from "@/app/api/utils/sql";
 import { getStaffContext, hasPermission } from "@/app/api/utils/staff";
+import { formatPaymentMethod } from "@/utils/paymentMethod";
 
 function toNumber(value) {
   const n = Number(value);
@@ -219,11 +220,11 @@ export async function GET(request) {
 
       let desc;
       if (payment.allocations.length === 1) {
-        desc = `Payment - ${payment.payment_method}${ref} - ${payment.allocations[0].invoice_description}`;
+        desc = `Payment - ${formatPaymentMethod(payment.payment_method)}${ref} - ${payment.allocations[0].invoice_description}`;
       } else if (payment.allocations.length > 1) {
-        desc = `Payment - ${payment.payment_method}${ref} - Multiple invoices`;
+        desc = `Payment - ${formatPaymentMethod(payment.payment_method)}${ref} - Multiple invoices`;
       } else {
-        desc = `Payment - ${payment.payment_method}${ref} - Payment on Account`;
+        desc = `Payment - ${formatPaymentMethod(payment.payment_method)}${ref} - Payment on Account`;
       }
 
       paymentRows.push({

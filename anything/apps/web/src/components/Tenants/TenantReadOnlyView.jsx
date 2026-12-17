@@ -8,6 +8,7 @@ import { formatDate } from "@/utils/formatters";
 import { downloadCsv } from "@/utils/downloadCsv";
 import { formatCurrencyUGX } from "@/utils/formatCurrency";
 import { useCanRecordPayments } from "@/hooks/useCanRecordPayments";
+import { formatPaymentMethod } from "@/utils/paymentMethod";
 
 export function TenantReadOnlyView({ selectedTenant }) {
   const canRecordPayments = useCanRecordPayments();
@@ -114,7 +115,7 @@ export function TenantReadOnlyView({ selectedTenant }) {
         date: p.payment_date ? String(p.payment_date).slice(0, 10) : "",
         reference_number: p.reference_number || "",
         description: (() => {
-          const method = p.payment_method || "";
+          const method = formatPaymentMethod(p.payment_method);
           const ref = p.reference_number ? ` (${p.reference_number})` : "";
           const invoice = p.invoice_description ? ` - ${p.invoice_description}` : "";
           const methodPart = method ? `Payment - ${method}${ref}` : `Payment${ref}`;

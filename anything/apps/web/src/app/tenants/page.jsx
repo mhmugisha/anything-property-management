@@ -31,9 +31,14 @@ import {
 import { TenantDetails } from "@/components/Tenants/TenantDetails";
 import { TenantReadOnlyView } from "@/components/Tenants/TenantReadOnlyView";
 import TerminationModal from "@/components/Tenants/TerminationModal";
+import LeaseDepositPanel from "@/components/Tenants/LeaseDepositPanel";
 import { useLeaseOptions } from "@/hooks/useLeaseOptions";
 import { useTenantFormHandlers } from "@/hooks/useTenantFormHandlers";
-import { INITIAL_TENANT, INITIAL_LEASE } from "@/utils/tenantConstants";
+import {
+  INITIAL_TENANT,
+  INITIAL_LEASE,
+  isDepositReduction,
+} from "@/utils/tenantConstants";
 import { fetchJson } from "@/utils/api";
 
 const ALL_VALUE = "all";
@@ -213,6 +218,13 @@ export default function TenantsPage() {
   const latestLease = useMemo(() => {
     return leases?.[0] || null;
   }, [leases]);
+
+  // A tenant can hold more than one active lease (different units); each has
+  // its own deposit.
+  const activeLeases = useMemo(
+    () => leases.filter((l) => l.status === "active"),
+    [leases],
+  );
 
   const canOpenLease =
     !activeLease && !!latestLease && latestLease.status === "ended";
@@ -708,7 +720,8 @@ export default function TenantsPage() {
         !!leaseForm.property_id &&
         !!leaseForm.unit_id &&
         !!leaseForm.start_date &&
-        !!leaseForm.monthly_rent));
+        !!leaseForm.monthly_rent &&
+        !isDepositReduction(leaseForm)));
 
   const isReadOnly = !isCreating && !isEditing && !!selectedTenant;
   const isArchivedTenant = selectedTenant?.status === "archived";
@@ -926,6 +939,20 @@ export default function TenantsPage() {
             {!isCreating && !isEditing && selectedTenant ? (
               <TenantReadOnlyView selectedTenant={selectedTenant} />
             ) : null}
+
+            {!isCreating && !isEditing && selectedTenant
+              ? activeLeases.map((l) => (
+                  <LeaseDepositPanel
+                    key={l.id}
+                    leaseId={l.id}
+                    label={
+                      activeLeases.length > 1
+                        ? `${l.property_name || "Property"} • Unit ${l.unit_number || "?"}`
+                        : null
+                    }
+                  />
+                ))
+              : null}
 
             {!isCreating && !isEditing && !selectedTenant ? (
               <div className="bg-white rounded-2xl p-10 shadow-sm border border-dashed border-gray-200 text-center text-slate-500">

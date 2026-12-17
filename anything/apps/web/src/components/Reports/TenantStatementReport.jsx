@@ -12,6 +12,11 @@ import { putJson, deleteJson } from "@/utils/api";
 import PrintPreviewButtons from "@/components/PrintPreviewButtons";
 import { SummaryCard } from "./SummaryCard";
 import InvoiceDeleteButton from "@/components/InvoiceDeleteButton";
+import {
+  DEPOSIT_EDIT_BLOCKED_MESSAGE,
+  formatPaymentMethod,
+  isDepositApplication,
+} from "@/utils/paymentMethod";
 
 export function TenantStatementReport({
   userLoading,
@@ -414,8 +419,13 @@ export function TenantStatementReport({
                           );
                           const isEditingThis = editingPayment?.id === p.id;
 
+                          // Deposit applications can only be reversed
+                          // (Delete), never edited.
+                          const isDepositApp = isDepositApplication(p);
                           const editDisabled =
-                            !canManagePayments || isAnyActionPending;
+                            !canManagePayments ||
+                            isAnyActionPending ||
+                            isDepositApp;
                           const deleteDisabled =
                             !canManagePayments || isAnyActionPending;
 
@@ -436,7 +446,9 @@ export function TenantStatementReport({
                               <td className="py-2 pr-3">
                                 {p.invoice_description || "Upfront"}
                               </td>
-                              <td className="py-2 pr-3">{p.payment_method}</td>
+                              <td className="py-2 pr-3">
+                                {formatPaymentMethod(p.payment_method)}
+                              </td>
                               <td className="py-2 pr-3 text-right font-medium text-slate-800">
                                 {amountText}
                               </td>
@@ -448,9 +460,11 @@ export function TenantStatementReport({
                                       disabled={editDisabled}
                                       className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-gray-200 bg-white hover:bg-gray-50 disabled:opacity-50"
                                       title={
-                                        isEditingThis
-                                          ? "Editing"
-                                          : "Edit payment"
+                                        isDepositApp
+                                          ? DEPOSIT_EDIT_BLOCKED_MESSAGE
+                                          : isEditingThis
+                                            ? "Editing"
+                                            : "Edit payment"
                                       }
                                     >
                                       <Pencil className="w-4 h-4" />

@@ -7,6 +7,10 @@ import {
   formatNumberWithCommas,
   normalizeNumberInput,
 } from "@/utils/formatNumberInput";
+import {
+  DEPOSIT_REDUCTION_MESSAGE,
+  isDepositReduction,
+} from "@/utils/tenantConstants";
 
 export function LeaseForm({
   leaseForm,
@@ -167,6 +171,11 @@ export function LeaseForm({
           value={leaseForm.deposit_amount}
           onChange={(val) => onChange({ ...leaseForm, deposit_amount: val })}
         />
+        {isDepositReduction(leaseForm) ? (
+          <p className="text-xs text-rose-600" role="alert">
+            {DEPOSIT_REDUCTION_MESSAGE}
+          </p>
+        ) : null}
       </Field>
     </div>
   );

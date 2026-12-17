@@ -7,6 +7,7 @@ import { useStaffProfile } from "@/hooks/useStaffProfile";
 import AppHeader from "@/components/Shell/AppHeader";
 import { fetchJson } from "@/utils/api";
 import { formatDate } from "@/utils/formatDate";
+import LeaseDepositPanel from "@/components/Tenants/LeaseDepositPanel";
 import {
   User,
   Phone,
@@ -97,6 +98,11 @@ export default function TenantViewDetailsPage() {
     if (active) return active;
     return leases[0] || null;
   }, [leases]);
+
+  const activeLeases = useMemo(
+    () => leases.filter((l) => l.status === "active"),
+    [leases],
+  );
 
   // Fetch landlord name if we have a landlord_id from the lease
   const landlordId = currentLease?.landlord_id || null;
@@ -483,6 +489,19 @@ export default function TenantViewDetailsPage() {
                   </p>
                 )}
               </div>
+
+              {/* Security deposit (one panel per active lease) */}
+              {activeLeases.map((l) => (
+                <LeaseDepositPanel
+                  key={l.id}
+                  leaseId={l.id}
+                  label={
+                    activeLeases.length > 1
+                      ? `${l.property_name || "Property"} • Unit ${l.unit_number || "?"}`
+                      : null
+                  }
+                />
+              ))}
 
               {/* Lease History */}
               {leases.length > 1 && (

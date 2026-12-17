@@ -1,6 +1,7 @@
 import { useDeleteInvoice } from "@/hooks/useDeleteInvoice";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
+import { formatPaymentMethod } from "@/utils/paymentMethod";
 
 function formatShortDate(iso) {
   if (!iso) return "—";
@@ -25,7 +26,7 @@ function AppliedPaymentsList({ payments }) {
           formatShortDate(p.payment_date),
           formatCurrencyUGX(p.amount_applied),
         ];
-        if (p.payment_method) parts.push(p.payment_method);
+        if (p.payment_method) parts.push(formatPaymentMethod(p.payment_method));
         if (p.reference_number) parts.push(`ref ${p.reference_number}`);
         return (
           <li key={p.allocation_id || p.payment_id}>{parts.join(" · ")}</li>

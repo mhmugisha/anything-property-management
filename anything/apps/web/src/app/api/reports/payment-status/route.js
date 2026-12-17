@@ -211,6 +211,7 @@ export async function GET(request) {
         current_month_rent: 0,
         total: 0,
         paid: 0,
+        paid_from_deposit: 0,
         balance: 0,
         // internal
         _leaseStatus: u.lease_status,
@@ -348,10 +349,15 @@ export async function GET(request) {
              GROUP BY lease_id, tenant_id, property_id`,
             [tenantIds, month, year],
           ),
-          // Payments received in the month (raw amounts)
+          // Payments received in the month (raw amounts). Invoices paid from
+          // the security deposit count as Paid; their share is also reported
+          // as paid_from_deposit so the row can say so.
           sql(
             `SELECT lease_id, tenant_id, property_id,
-                    COALESCE(SUM(amount), 0) AS total
+                    COALESCE(SUM(amount), 0) AS total,
+                    COALESCE(SUM(amount) FILTER (
+                      WHERE payment_method = 'security_deposit'
+                    ), 0) AS from_deposit
              FROM payments
              WHERE tenant_id = ANY($1)
                AND is_reversed = false
@@ -379,6 +385,11 @@ export async function GET(request) {
       apply(obDeductions, "arrears", 1, false);
       apply(monthInvoices, "current_month_rent", 1);
       apply(monthPayments, "paid", 1);
+      apply(
+        monthPayments.map((g) => ({ ...g, total: g.from_deposit })),
+        "paid_from_deposit",
+        1,
+      );
     }
 
     // ----------------------------------------------------------------

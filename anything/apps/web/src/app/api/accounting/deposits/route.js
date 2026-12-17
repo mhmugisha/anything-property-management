@@ -374,6 +374,8 @@ export async function POST(request) {
         FROM payments p
         WHERE p.id = ANY($1::int[])
           AND p.is_reversed = false
+          -- Deposit applications (Dr 2200) never passed through 1130.
+          AND COALESCE(p.payment_method, '') <> 'security_deposit'
       ),
       missing AS (
         SELECT s.*,
@@ -455,6 +457,8 @@ export async function POST(request) {
         FROM payments
         WHERE id = ANY($1::int[])
           AND is_reversed = false
+          -- Deposit applications (Dr 2200) never passed through 1130.
+          AND COALESCE(payment_method, '') <> 'security_deposit'
           AND deposited_at IS NULL
       `,
       [paymentIds],
@@ -481,6 +485,8 @@ export async function POST(request) {
         FROM payments
         WHERE id = ANY($1::int[])
           AND is_reversed = false
+          -- Deposit applications (Dr 2200) never passed through 1130.
+          AND COALESCE(payment_method, '') <> 'security_deposit'
           AND deposited_at IS NULL
         FOR UPDATE
       ),

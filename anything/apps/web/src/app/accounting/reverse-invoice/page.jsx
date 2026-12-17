@@ -13,6 +13,7 @@ import { useAccountingLookups } from "@/hooks/useAccountingLookups";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { fetchJson } from "@/utils/api";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
+import { formatPaymentMethod } from "@/utils/paymentMethod";
 
 function formatShortDate(iso) {
   if (!iso) return "—";
@@ -287,7 +288,8 @@ export default function ReverseInvoicePage() {
                         formatShortDate(p.payment_date),
                         formatCurrencyUGX(p.amount_applied),
                       ];
-                      if (p.payment_method) parts.push(p.payment_method);
+                      if (p.payment_method)
+                        parts.push(formatPaymentMethod(p.payment_method));
                       if (p.reference_number)
                         parts.push(`ref ${p.reference_number}`);
                       return (

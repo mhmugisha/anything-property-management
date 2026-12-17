@@ -9,6 +9,10 @@ import Pagination from "@/components/Pagination";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import SearchSelect from "@/components/SearchSelect";
 import { accountItems } from "@/utils/accountItems";
+import {
+  DEPOSIT_EDIT_BLOCKED_MESSAGE,
+  isDepositApplication,
+} from "@/utils/paymentMethod";
 
 function toYmd(value) {
   if (!value) return "";
@@ -330,6 +334,9 @@ export function JournalTable({
         setAmount(p.amount != null ? String(p.amount) : "");
         setPaymentMethod(p.payment_method || "");
         setNotes(p.notes || "");
+        if (isDepositApplication(p)) {
+          setFormError(DEPOSIT_EDIT_BLOCKED_MESSAGE);
+        }
         return;
       }
 

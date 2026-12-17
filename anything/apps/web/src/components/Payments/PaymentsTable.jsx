@@ -5,6 +5,7 @@ import Pagination from "@/components/Pagination";
 import { Field } from "./Field";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import { formatDate } from "@/utils/formatters";
+import { formatPaymentMethod } from "@/utils/paymentMethod";
 
 export function PaymentsTable({
   payments,
@@ -112,7 +113,7 @@ export function PaymentsTable({
                       <td className="py-2 pr-3">{propertyName}</td>
                       <td className="py-2 pr-3">{inv}</td>
                       <td className="py-2 pr-3 whitespace-nowrap">
-                        {p.payment_method}
+                        {formatPaymentMethod(p.payment_method)}
                       </td>
                       <td className="py-2 pr-3 text-right font-medium text-slate-800">
                         {amountText}

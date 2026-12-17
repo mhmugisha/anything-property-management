@@ -47,8 +47,30 @@ export async function PUT(request, { params: { id } }) {
     const monthlyRent = toNumber(body?.monthly_rent);
     const currency =
       typeof body?.currency === "string" ? body.currency.trim() : null;
+    // deposit_amount left out of the body = unchanged (it used to be nulled).
     const depositAmount =
-      body?.deposit_amount === "" ? null : toNumber(body?.deposit_amount);
+      body?.deposit_amount === undefined
+        ? oldLease.deposit_amount === null
+          ? null
+          : Number(oldLease.deposit_amount)
+        : body?.deposit_amount === ""
+          ? null
+          : toNumber(body?.deposit_amount);
+
+    // Lowering the deposit here would change leases.deposit_amount with no GL
+    // entry, so deposit_amount would stop matching the deposit held on 2200.
+    // Reductions go through the deposit panel (refund / apply / reverse),
+    // which post to the GL and reduce deposit_amount together.
+    if (Number(depositAmount || 0) < Number(oldLease.deposit_amount || 0)) {
+      return Response.json(
+        {
+          error:
+            "To reduce a deposit, use Refund, Apply to invoice or Reverse on the deposit panel.",
+          code: "deposit_reduction_blocked",
+        },
+        { status: 400 },
+      );
+    }
 
     if (!unitId || !startDate || !monthlyRent || !currency) {
       return Response.json(
@@ -119,7 +141,13 @@ export async function PUT(request, { params: { id } }) {
           end_date = ${endDate}::date,
           monthly_rent = ${monthlyRent},
           currency = ${currency},
-          deposit_amount = ${depositAmount}
+          -- Relative, and only when raised: a deposit action committed since
+          -- oldLease was read is never overwritten.
+          deposit_amount = CASE
+            WHEN ${Number(depositAmount || 0) - Number(oldLease.deposit_amount || 0)}::numeric > 0
+              THEN COALESCE(deposit_amount, 0) + ${Number(depositAmount || 0) - Number(oldLease.deposit_amount || 0)}::numeric
+            ELSE deposit_amount
+          END
       WHERE id = ${leaseId}
       RETURNING *
     `;

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import { formatDate } from "@/utils/formatDate";
+import { formatPaymentMethod } from "@/utils/paymentMethod";
 
 export default function PaymentReceiptPage({ params }) {
   const paymentId = params?.id;
@@ -186,7 +187,9 @@ export default function PaymentReceiptPage({ params }) {
           {/* Payment Method */}
           <div style={{ display: "flex", justifyContent: "space-between" }}>
             <span>Method:</span>
-            <span style={{ fontWeight: "bold" }}>{receipt.payment_method}</span>
+            <span style={{ fontWeight: "bold" }}>
+              {formatPaymentMethod(receipt.payment_method)}
+            </span>
           </div>
 
           {/* Description */}

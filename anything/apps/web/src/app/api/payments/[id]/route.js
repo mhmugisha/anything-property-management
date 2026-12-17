@@ -3,6 +3,7 @@ import { requireAdmin, requirePermission, writeAuditLog } from "@/app/api/utils/
 import { ensureCanCreditAccount } from "@/app/api/utils/accounting";
 import { resolveAccountIntent } from "@/app/api/utils/cil/bindings";
 import { allocationSideEffectQueries } from "@/app/api/utils/payments/allocationCleanup";
+import { DEPOSIT_PAYMENT_METHOD } from "@/app/api/utils/leases/depositBalanceSql";
 
 function toNumber(value) {
   if (value === null || value === undefined || value === "") return null;
@@ -61,6 +62,18 @@ export async function PUT(request, { params: { id } }) {
     const oldPayment = oldRows?.[0] || null;
     if (!oldPayment || oldPayment.is_reversed === true) {
       return Response.json({ error: "Not found" }, { status: 404 });
+    }
+
+    // A deposit application posts Dr 2200 / Cr 1210, which the edit below
+    // (written for Dr 1130 receipts) cannot keep in step.
+    if (oldPayment.payment_method === DEPOSIT_PAYMENT_METHOD) {
+      return Response.json(
+        {
+          error:
+            "Deposit applications can't be edited — reverse it and apply again",
+        },
+        { status: 409 },
+      );
     }
 
     // Block editing if payment has been deposited (legacy flow)
@@ -432,9 +445,52 @@ export async function DELETE(request, { params: { id } }) {
 
     const allocationIds = (allocations || []).map((a) => a.id);
 
+    // Deposit application: reversing it returns the amount to the lease's
+    // deposit (GL row soft-deleted below; deposit_amount added back here, so
+    // deposit_amount keeps matching the GL held balance). Only while the
+    // lease is active: once ended, the deposit has been settled and a
+    // returned balance could no longer be refunded or applied.
+    const isDepositApplication =
+      oldPayment.payment_method === DEPOSIT_PAYMENT_METHOD;
+    const depositLeaseId = isDepositApplication
+      ? toNumber(oldPayment.lease_id)
+      : null;
+    if (isDepositApplication) {
+      const leaseRows = depositLeaseId
+        ? await sql`SELECT status FROM leases WHERE id = ${depositLeaseId} LIMIT 1`
+        : [];
+      if (leaseRows?.[0]?.status !== "active") {
+        return Response.json(
+          {
+            error:
+              "This deposit application belongs to a lease that is no longer active; its deposit has already been settled, so it can't be reversed here.",
+          },
+          { status: 409 },
+        );
+      }
+    }
+
     try {
       await sql.transaction((txn) => {
         const queries = [];
+
+        if (isDepositApplication) {
+          // Lock the lease first so this serialises with the deposit actions.
+          queries.push(txn`
+            SELECT id FROM leases WHERE id = ${depositLeaseId} FOR UPDATE
+          `);
+          // Guarded on the payment still being live, so a repeated reverse
+          // can never add the amount back twice.
+          queries.push(txn`
+            UPDATE leases
+            SET deposit_amount = COALESCE(deposit_amount, 0) + ${Number(oldPayment.amount || 0)}
+            WHERE id = ${depositLeaseId}
+              AND EXISTS (
+                SELECT 1 FROM payments
+                WHERE id = ${paymentId} AND is_reversed = false
+              )
+          `);
+        }
 
         // 1. Mark payment reversed.
         queries.push(txn`
