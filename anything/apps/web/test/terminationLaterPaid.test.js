@@ -88,7 +88,7 @@ describe("classifyLaterInvoices", () => {
 describe("messages", () => {
   it("names the termination date", () => {
     expect(laterPaidMessage("2026-10-17")).toBe(
-      "Can't end the lease from 17 Oct 2026: these later months already have money on them. Reverse the payment(s) below first (Payments → reverse), then terminate again. The money will come back to the tenant as credit, and this screen will let you refund or write it off.",
+      "Can't end the lease from 17 Oct 2026: these later months already have money on them. Reverse the payment(s) below (Payments → reverse), then record the money again with Pay on Account — it will go to the months the tenant actually lived there, and anything left over becomes credit that this screen will let you refund or write off. Then terminate again.",
     );
   });
 

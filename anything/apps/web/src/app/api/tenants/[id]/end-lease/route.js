@@ -54,7 +54,7 @@ const REFUND_ACCOUNT_CODES = ["1110", "1120"];
 // What to tell the user when an in-transaction guard rolls everything back.
 const GUARD_MESSAGES = {
   end_lease_later_paid:
-    "A month after the termination date now has money on it (a payment was applied while you were working). Reverse that payment first (Payments → reverse), then terminate again.",
+    "A month after the termination date now has money on it (a payment was applied while you were working). Reverse the payment(s) (Payments → reverse), then record the money again with Pay on Account — it will go to the months the tenant actually lived there, and anything left over becomes credit that this screen will let you refund or write off. Then terminate again.",
   end_lease_deposit:
     "The deposit changed while you were working. Reload and try again.",
   apply:
@@ -770,7 +770,7 @@ export async function POST(request, { params: { id } }) {
           {
             error: nowLaterPaid.length
               ? `${laterPaidMessage(terminationDate)} ${laterPaidSummaryText(nowLaterPaid)}`
-              : GUARD_MESSAGES.end_lease_later_paid,
+              : laterPaidMessage(terminationDate),
             code: "termination_later_paid",
             later_paid_invoices: nowLaterPaid,
           },
