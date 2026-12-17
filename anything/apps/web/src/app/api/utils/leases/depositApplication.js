@@ -16,6 +16,14 @@ export function isDepositGuardError(error) {
   return String(error?.message || "").includes(DEPOSIT_GUARD_TAG);
 }
 
+// The label a guard was built with (guardSql's second argument), or null.
+export function depositGuardLabel(error) {
+  const m = String(error?.message || "").match(
+    new RegExp(`${DEPOSIT_GUARD_TAG}:([A-Za-z0-9_]+):`),
+  );
+  return m ? m[1] : null;
+}
+
 /**
  * SQL that raises an error (and so rolls back the whole sql.transaction)
  * unless `condition` is true. The neon transaction is non-interactive, so a

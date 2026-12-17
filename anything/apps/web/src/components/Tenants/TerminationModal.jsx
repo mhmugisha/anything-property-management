@@ -1,11 +1,20 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { X, ChevronRight, ChevronLeft, AlertTriangle } from "lucide-react";
+import {
+  X,
+  ChevronRight,
+  ChevronLeft,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+} from "lucide-react";
 import { useTerminationSummary, useEndTenantLease } from "@/hooks/useTenants";
 import { sortInvoicesOldestFirst } from "@/utils/depositAllocation";
-
-const TOTAL_STEPS = 5;
+import {
+  checkTerminationSettlement,
+  splitCredit,
+} from "@/utils/terminationSettlement";
 
 function fmt(n) {
   return new Intl.NumberFormat("en-UG", {
@@ -52,9 +61,10 @@ function SectionLabel({ children }) {
   );
 }
 
+// Starts undecided: the user must pick one for every invoice.
 function InvoiceRow({ invoice, action, onChange }) {
   return (
-    <div className="flex items-center justify-between gap-3 py-2.5 border-b border-gray-100 last:border-0">
+    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 py-2.5 border-b border-gray-100 last:border-0">
       <div className="min-w-0">
         <div className="text-sm text-slate-800 font-medium truncate">
           {invoice.description ||
@@ -62,6 +72,11 @@ function InvoiceRow({ invoice, action, onChange }) {
         </div>
         <div className="text-xs text-slate-500">
           Outstanding: UGX {fmt(invoice.outstanding)}
+          {!action ? (
+            <span className="ml-2 text-amber-700 font-medium">
+              Choose one
+            </span>
+          ) : null}
         </div>
       </div>
       <div className="flex items-center gap-2 flex-shrink-0">
@@ -74,7 +89,7 @@ function InvoiceRow({ invoice, action, onChange }) {
               : "bg-gray-100 text-slate-600 hover:bg-gray-200"
           }`}
         >
-          Keep
+          Keep open (tenant still owes)
         </button>
         <button
           type="button"
@@ -87,6 +102,26 @@ function InvoiceRow({ invoice, action, onChange }) {
         >
           Void
         </button>
+      </div>
+    </div>
+  );
+}
+
+function SettlementLine({ ok, label, text, problem }) {
+  return (
+    <div className="flex items-start gap-2.5 px-4 py-3">
+      {ok ? (
+        <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+      ) : (
+        <XCircle className="w-4 h-4 text-rose-500 flex-shrink-0 mt-0.5" />
+      )}
+      <div className="min-w-0">
+        <div className="text-slate-800">
+          <span className="font-medium">{label}:</span> {text}
+        </div>
+        {!ok && problem ? (
+          <div className="text-xs text-rose-600 mt-0.5">{problem}</div>
+        ) : null}
       </div>
     </div>
   );
@@ -108,6 +143,8 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
   const [prepaymentForm, setPrepaymentForm] = useState({
     action: "refund",
     refund_account_id: "",
+    // Split: amount refunded; the rest is written off.
+    refund_amount: "",
     transaction_date: today,
   });
   const [submitError, setSubmitError] = useState(null);
@@ -186,10 +223,10 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
     hasDeposit ? "deposit" : null,
     hasPreTermInvoices ? "pre_term_invoices" : null,
     hasPositivePrepayment ? "prepayment" : null,
-    "confirm",
+    "settlement",
   ].filter(Boolean);
 
-  const currentStepName = steps[step] || "confirm";
+  const currentStepName = steps[step] || "settlement";
 
   function nextStep() {
     if (step < steps.length - 1) setStep((s) => s + 1);
@@ -198,21 +235,6 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
   function prevStep() {
     if (step > 0) setStep((s) => s - 1);
   }
-
-  // Initialize invoice actions when summary loads
-  useEffect(() => {
-    if (summary?.pre_term_invoices) {
-      setInvoiceActions((prev) => {
-        const next = { ...prev };
-        for (const inv of summary.pre_term_invoices) {
-          if (!(inv.id in next)) {
-            next[inv.id] = "keep";
-          }
-        }
-        return next;
-      });
-    }
-  }, [summary?.pre_term_invoices]);
 
   // Sync settlement date to termination date on first load
   useEffect(() => {
@@ -223,7 +245,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
   const deductionAmount = Number(depositForm.deduction_amount) || 0;
   const netRefund = Math.max(0, remainingDeposit - deductionAmount);
 
-  const depositStepError =
+  const depositAmountError =
     Object.keys(applyErrors).length > 0
       ? "Fix the amounts applied to rent."
       : appliedTotal > depositBalance
@@ -232,11 +254,70 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
           ? "The deduction is more than the deposit left after rent."
           : null;
 
+  // Credit: refund all, write off all, or split (refund part, write off the rest).
+  const prepaymentBalance = Number(summary?.prepayment?.balance || 0);
+  const creditSplit = splitCredit(prepaymentBalance, {
+    action: prepaymentForm.action,
+    refund_amount: prepaymentForm.refund_amount,
+  });
+  const creditRefund = creditSplit.ok ? creditSplit.refund : 0;
+  const creditWriteoff = creditSplit.ok ? creditSplit.writeoff : 0;
+
+  // Mark's rule: deposit to 0, credit to 0, a decision on every invoice.
+  // Same check the server runs before it ends the lease.
+  const settlement = checkTerminationSettlement({
+    deposit: {
+      held: depositBalance,
+      applied: appliedTotal,
+      deduction: deductionAmount,
+      refund: netRefund,
+      hasRefundAccount: !!depositForm.refund_account_id,
+      hasDeductionAccount: !!depositForm.deduction_income_account_id,
+    },
+    credit: {
+      balance: hasPositivePrepayment ? prepaymentBalance : 0,
+      refunded: creditRefund,
+      writtenOff: creditWriteoff,
+      hasRefundAccount: !!prepaymentForm.refund_account_id,
+    },
+    invoices: {
+      unpaid: unpaidAfterDeposit.map((inv) => ({
+        id: inv.id,
+        outstanding: remainingAfterDeposit(inv),
+      })),
+      decisions: invoiceActions,
+    },
+  });
+
+  const depositStepError =
+    depositAmountError || settlement.deposit.problems[0] || null;
+  const creditStepError = !creditSplit.ok
+    ? creditSplit.error
+    : settlement.credit.problems[0] || null;
+  const invoiceStepError = settlement.invoices.problems[0] || null;
+
+  // What is still missing on the current step (blocks Next / Finish).
+  const stepError =
+    currentStepName === "deposit"
+      ? depositStepError
+      : currentStepName === "pre_term_invoices"
+        ? invoiceStepError
+        : currentStepName === "prepayment"
+          ? creditStepError
+          : currentStepName === "settlement"
+            ? depositAmountError || settlement.problems[0] || null
+            : null;
+
   function buildPayload() {
-    // Keep/void only for what is still unpaid after the deposit.
+    // Keep/void only for what is still unpaid after the deposit. Every one
+    // has a decision by now (Finish is disabled otherwise).
     const stillUnpaid = new Set(unpaidAfterDeposit.map((inv) => String(inv.id)));
     const invoiceHandling = Object.entries(invoiceActions)
-      .filter(([invoice_id]) => stillUnpaid.has(String(invoice_id)))
+      .filter(
+        ([invoice_id, action]) =>
+          stillUnpaid.has(String(invoice_id)) &&
+          (action === "keep" || action === "void"),
+      )
       .map(([invoice_id, action]) => ({ invoice_id: Number(invoice_id), action }));
 
     const depositApplications = Object.entries(appliedById).map(
@@ -252,7 +333,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
         ? Number(depositForm.refund_account_id)
         : null;
 
-      if (refundAccountId || deductionAmount > 0) {
+      if (refundAccountId || deductionAmount > 0 || netRefund > 0) {
         depositSettlement = {
           net_refund: netRefund,
           refund_account_id: refundAccountId,
@@ -265,19 +346,18 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
     }
 
     let prepaymentHandling = null;
-    if (hasPositivePrepayment) {
-      if (prepaymentForm.action === "refund" && prepaymentForm.refund_account_id) {
-        prepaymentHandling = {
-          action: "refund",
-          refund_account_id: Number(prepaymentForm.refund_account_id),
-          transaction_date: prepaymentForm.transaction_date || terminationDate,
-        };
-      } else if (prepaymentForm.action === "writeoff") {
-        prepaymentHandling = {
-          action: "writeoff",
-          transaction_date: prepaymentForm.transaction_date || terminationDate,
-        };
-      }
+    if (hasPositivePrepayment && prepaymentForm.action) {
+      prepaymentHandling = {
+        action: prepaymentForm.action,
+        refund_account_id:
+          creditRefund > 0 && prepaymentForm.refund_account_id
+            ? Number(prepaymentForm.refund_account_id)
+            : null,
+        ...(prepaymentForm.action === "split"
+          ? { refund_amount: creditRefund }
+          : {}),
+        transaction_date: prepaymentForm.transaction_date || terminationDate,
+      };
     }
 
     return {
@@ -410,14 +490,15 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                     These invoices are dated on or before the termination date
                     and still have an outstanding balance
                     {appliedTotal > 0 ? " after the deposit is applied" : ""}.
-                    Choose to keep them open or void them.
+                    Choose Keep open (the tenant still owes it after the
+                    lease ends) or Void for each one.
                   </p>
                   <div>
                     {unpaidAfterDeposit.map((inv) => (
                       <InvoiceRow
                         key={inv.id}
                         invoice={{ ...inv, outstanding: remainingAfterDeposit(inv) }}
-                        action={invoiceActions[inv.id] || "keep"}
+                        action={invoiceActions[inv.id] || null}
                         onChange={(invoiceId, action) =>
                           setInvoiceActions((prev) => ({
                             ...prev,
@@ -429,7 +510,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                   </div>
                   {(() => {
                     const keptTotal = unpaidAfterDeposit
-                      .filter((inv) => (invoiceActions[inv.id] || "keep") === "keep")
+                      .filter((inv) => invoiceActions[inv.id] === "keep")
                       .reduce((s, inv) => s + remainingAfterDeposit(inv), 0);
                     return keptTotal > 0 ? (
                       <div className="mt-3 text-sm text-amber-700 font-medium">
@@ -676,9 +757,9 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                     />
                   </div>
 
-                  {depositStepError ? (
+                  {depositAmountError ? (
                     <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-sm text-rose-700">
-                      {depositStepError}
+                      {depositAmountError}
                     </div>
                   ) : null}
                 </div>
@@ -692,7 +773,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                   </SectionLabel>
 
                   <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm">
-                    <span className="text-slate-600">Prepayment credit balance:</span>{" "}
+                    <span className="text-slate-600">Credit balance at this property:</span>{" "}
                     <span className="font-semibold text-slate-800">
                       UGX {fmt(summary?.prepayment?.balance)}
                     </span>
@@ -749,10 +830,61 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                           </div>
                         </div>
                       </label>
+                      <label className="flex items-start gap-3 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="prepayment_action"
+                          value="split"
+                          checked={prepaymentForm.action === "split"}
+                          onChange={() =>
+                            setPrepaymentForm((f) => ({
+                              ...f,
+                              action: "split",
+                            }))
+                          }
+                          className="mt-0.5"
+                        />
+                        <div>
+                          <div className="text-sm font-medium text-slate-800">
+                            Split: refund part, write off the rest
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            Both entries above, adding up to the full credit
+                          </div>
+                        </div>
+                      </label>
                     </div>
                   </div>
 
-                  {prepaymentForm.action === "refund" && (
+                  {prepaymentForm.action === "split" && (
+                    <div className="space-y-1">
+                      <label className="block text-xs text-slate-600 mb-1">
+                        Amount to refund{" "}
+                        <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={prepaymentForm.refund_amount}
+                        onChange={(e) =>
+                          setPrepaymentForm((f) => ({
+                            ...f,
+                            refund_amount: e.target.value.replace(/[^\d.]/g, ""),
+                          }))
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-right focus:outline-none focus:ring-2 focus:ring-slate-300"
+                        placeholder="0"
+                      />
+                      {creditSplit.ok ? (
+                        <div className="text-xs text-slate-500">
+                          Refund UGX {fmt(creditRefund)} · write off UGX{" "}
+                          {fmt(creditWriteoff)}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {creditRefund > 0 && (
                     <div>
                       <label className="block text-xs text-slate-600 mb-1">
                         Refund to account{" "}
@@ -797,12 +929,49 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                 </div>
               )}
 
-              {/* STEP: Confirm */}
-              {currentStepName === "confirm" && (
+              {/* STEP: Settlement (final) */}
+              {currentStepName === "settlement" && (
                 <div className="space-y-3">
                   <SectionLabel>
-                    Step {steps.length} — Confirm termination
+                    Step {steps.length} — Settlement
                   </SectionLabel>
+
+                  <div className="rounded-xl border border-gray-200 divide-y divide-gray-100 text-sm">
+                    <SettlementLine
+                      ok={settlement.deposit.settled && !depositAmountError}
+                      label="Deposit"
+                      text={
+                        depositBalance === 0 && appliedTotal === 0
+                          ? "None held → 0"
+                          : `Held ${fmt(depositBalance)} → applied ${fmt(appliedTotal)}, deduction ${fmt(deductionAmount)}, refund ${depositForm.refund_account_id ? fmt(netRefund) : 0} → ${fmt(settlement.deposit.settled ? 0 : depositBalance - appliedTotal - deductionAmount - (depositForm.refund_account_id ? netRefund : 0))}`
+                      }
+                      problem={depositAmountError || settlement.deposit.problems[0]}
+                    />
+                    <SettlementLine
+                      ok={settlement.credit.settled && creditSplit.ok}
+                      label="Credit"
+                      text={
+                        !hasPositivePrepayment
+                          ? "None → 0"
+                          : `${fmt(prepaymentBalance)} → refunded ${fmt(prepaymentForm.refund_account_id ? creditRefund : 0)}, written off ${fmt(creditWriteoff)} → ${fmt(settlement.credit.settled ? 0 : prepaymentBalance - (prepaymentForm.refund_account_id ? creditRefund : 0) - creditWriteoff)}`
+                      }
+                      problem={
+                        !creditSplit.ok
+                          ? creditSplit.error
+                          : settlement.credit.problems[0]
+                      }
+                    />
+                    <SettlementLine
+                      ok={settlement.invoices.settled}
+                      label="Invoices"
+                      text={
+                        unpaidAfterDeposit.length === 0
+                          ? "None unpaid up to the termination date"
+                          : `${settlement.invoices.kept} kept open (total UGX ${fmt(settlement.invoices.keptTotal)}), ${settlement.invoices.voided} voided`
+                      }
+                      problem={settlement.invoices.problems[0]}
+                    />
+                  </div>
 
                   <div className="rounded-xl border border-gray-200 divide-y divide-gray-100 text-sm">
                     <div className="flex justify-between px-4 py-3">
@@ -821,41 +990,6 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                         </span>
                       </div>
                     )}
-
-                    {(() => {
-                      const voidCount = Object.values(invoiceActions).filter(
-                        (a) => a === "void",
-                      ).length;
-                      const keepCount = Object.values(invoiceActions).filter(
-                        (a) => a === "keep",
-                      ).length;
-                      return (
-                        <>
-                          {voidCount > 0 && (
-                            <div className="flex justify-between px-4 py-3">
-                              <span className="text-slate-500">
-                                Manually voided
-                              </span>
-                              <span className="font-medium text-rose-700">
-                                {voidCount} invoice
-                                {voidCount !== 1 ? "s" : ""}
-                              </span>
-                            </div>
-                          )}
-                          {keepCount > 0 && (
-                            <div className="flex justify-between px-4 py-3">
-                              <span className="text-slate-500">
-                                Kept open
-                              </span>
-                              <span className="font-medium text-amber-700">
-                                {keepCount} invoice
-                                {keepCount !== 1 ? "s" : ""}
-                              </span>
-                            </div>
-                          )}
-                        </>
-                      );
-                    })()}
 
                     {hasDeposit && appliedTotal > 0 && (
                       <div className="flex justify-between px-4 py-3">
@@ -892,11 +1026,14 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
 
                     {hasPositivePrepayment && prepaymentForm.action && (
                       <div className="flex justify-between px-4 py-3">
-                        <span className="text-slate-500">Prepayment</span>
-                        <span className="font-medium text-slate-800 capitalize">
-                          {prepaymentForm.action === "writeoff"
-                            ? "Write off"
-                            : `Refund UGX ${fmt(summary?.prepayment?.balance)}`}
+                        <span className="text-slate-500">Credit</span>
+                        <span className="font-medium text-slate-800">
+                          {[
+                            creditRefund > 0 ? `Refund UGX ${fmt(creditRefund)}` : null,
+                            creditWriteoff > 0 ? `Write off UGX ${fmt(creditWriteoff)}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" + ") || "—"}
                         </span>
                       </div>
                     )}
@@ -921,6 +1058,12 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
         </div>
 
         {/* Footer */}
+        {!isLoading && !summaryQuery.isError && stepError ? (
+          <div className="px-5 pt-3 text-xs text-amber-800 flex items-start gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+            <span>{stepError}</span>
+          </div>
+        ) : null}
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-t border-gray-100">
           <button
             type="button"
@@ -938,14 +1081,14 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
             )}
           </button>
 
-          {currentStepName !== "confirm" ? (
+          {currentStepName !== "settlement" ? (
             <button
               type="button"
               onClick={nextStep}
               disabled={
                 isLoading ||
                 summaryQuery.isError ||
-                (currentStepName === "deposit" && !!depositStepError)
+                !!stepError
               }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0B1F3A] text-white hover:bg-[#08172c] text-sm disabled:opacity-50"
             >
@@ -956,12 +1099,19 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={endLeaseMutation.isPending || !!depositStepError}
+              disabled={
+                endLeaseMutation.isPending ||
+                isLoading ||
+                summaryQuery.isError ||
+                !settlement.ok ||
+                !!depositAmountError ||
+                !creditSplit.ok
+              }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 text-white hover:bg-rose-700 text-sm font-medium disabled:opacity-50"
             >
               {endLeaseMutation.isPending
                 ? "Terminating…"
-                : "Confirm Termination"}
+                : "Finish — end lease"}
             </button>
           )}
         </div>

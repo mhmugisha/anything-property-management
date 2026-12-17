@@ -6,6 +6,7 @@ import {
 } from "@/app/api/utils/accounting";
 import { loadDepositEligibleInvoices } from "@/app/api/utils/leases/depositApplication";
 import { proposeDepositApplications } from "@/utils/depositAllocation";
+import { loadPreTerminationUnpaidInvoices } from "@/app/api/utils/leases/terminationSettlement";
 
 function toNumber(v) {
   const n = Number(v);
@@ -79,18 +80,12 @@ export async function GET(request, { params: { id } }) {
       [leaseId, termYM],
     );
 
-    // Pre-termination unpaid invoices (on or before termination month, outstanding > 0)
-    const preTermRows = await sql(
-      `SELECT id, invoice_date, invoice_month, invoice_year, amount, paid_amount,
-              (amount - paid_amount) AS outstanding, description, status
-       FROM invoices
-       WHERE lease_id = $1
-         AND invoice_year * 100 + invoice_month <= $2
-         AND (amount - paid_amount) > 0
-         AND status NOT IN ('void', 'paid')
-         AND COALESCE(is_deleted, false) = false
-       ORDER BY invoice_year ASC, invoice_month ASC`,
-      [leaseId, termYM],
+    // Pre-termination unpaid invoices (on or before termination month,
+    // outstanding > 0). Same loader end-lease uses to require a keep/void
+    // decision on each one.
+    const preTermInvoices = await loadPreTerminationUnpaidInvoices(
+      leaseId,
+      termYM,
     );
 
     // Same helpers end-lease uses, so the preview shows exactly what will be
@@ -137,18 +132,6 @@ export async function GET(request, { params: { id } }) {
     `;
 
     const autoVoidInvoices = (autoVoidRows || []).map((r) => ({
-      id: Number(r.id),
-      invoice_date: r.invoice_date,
-      invoice_month: Number(r.invoice_month),
-      invoice_year: Number(r.invoice_year),
-      amount: Number(r.amount || 0),
-      paid_amount: Number(r.paid_amount || 0),
-      outstanding: Number(r.outstanding || 0),
-      description: r.description,
-      status: r.status,
-    }));
-
-    const preTermInvoices = (preTermRows || []).map((r) => ({
       id: Number(r.id),
       invoice_date: r.invoice_date,
       invoice_month: Number(r.invoice_month),

@@ -12,11 +12,23 @@ import { resolveAccountIntent } from "@/app/api/utils/cil/bindings";
 import { depositBalanceSql } from "@/app/api/utils/leases/depositBalanceSql";
 import {
   depositApplicationStatement,
+  depositGuardLabel,
   guardSql,
   isDepositGuardError,
   loadDepositEligibleInvoices,
 } from "@/app/api/utils/leases/depositApplication";
+import {
+  loadPreTerminationUnpaidInvoices,
+  preTerminationUnpaidWhere,
+  propertyCreditSql,
+} from "@/app/api/utils/leases/terminationSettlement";
 import { checkDepositApplications } from "@/utils/depositAllocation";
+import {
+  checkTerminationSettlement,
+  parseInvoiceDecisions,
+  SETTLE_TOLERANCE,
+  splitCredit,
+} from "@/utils/terminationSettlement";
 
 function toNumber(v) {
   if (v === null || v === undefined || v === "") return null;
@@ -32,6 +44,22 @@ function parseDate(v) {
 
 // Refunds go out of the same cash/bank accounts the termination preview offers.
 const REFUND_ACCOUNT_CODES = ["1110", "1120"];
+
+// What to tell the user when an in-transaction guard rolls everything back.
+const GUARD_MESSAGES = {
+  end_lease_deposit:
+    "The deposit changed while you were working. Reload and try again.",
+  apply:
+    "The deposit or this lease's invoices changed while you were working. Reload and try again.",
+  end_lease_credit:
+    "The tenant's credit at this property changed while you were working. Reload and try again.",
+  end_lease_invoices:
+    "An unpaid invoice up to the termination date has no Keep open / Void decision (it may have been added while you were working). Reload and decide every invoice.",
+  end_lease_deposit_zero:
+    "The deposit would not end at 0. Nothing was saved. Reload and settle the whole deposit (applied, deduction, refund).",
+  end_lease_credit_zero:
+    "The tenant's credit would not end at 0. Nothing was saved. Reload and refund or write off all of it.",
+};
 
 // Every guarded statement below only takes effect while the lease is still
 // active. The lease row is locked first and flipped to 'ended' last, so a
@@ -84,21 +112,25 @@ export async function POST(request, { params: { id } }) {
     const [termYear, termMonth] = terminationDate.split("-").map(Number);
     const termYM = termYear * 100 + termMonth;
 
-    const invoiceHandling = Array.isArray(body?.invoice_handling)
-      ? body.invoice_handling
-      : [];
+    // Every unpaid invoice up to the termination month needs an explicit
+    // "keep" or "void"; a missing one is never treated as keep.
+    const parsedDecisions = parseInvoiceDecisions(body?.invoice_handling);
+    if (!parsedDecisions.ok) {
+      return Response.json({ error: parsedDecisions.error }, { status: 400 });
+    }
+    const invoiceDecisions = parsedDecisions.decisions;
     const depositSettlement = body?.deposit_settlement || null;
     const prepaymentHandling = body?.prepayment_handling || null;
 
-    const explicitVoidIds = invoiceHandling
-      .filter((h) => h.action === "void")
-      .map((h) => toNumber(h.invoice_id))
-      .filter(Boolean);
+    const explicitVoidIds = [...invoiceDecisions]
+      .filter(([, action]) => action === "void")
+      .map(([invoiceId]) => invoiceId);
 
-    const explicitKeepIds = invoiceHandling
-      .filter((h) => h.action === "keep")
-      .map((h) => toNumber(h.invoice_id))
-      .filter(Boolean);
+    const explicitKeepIds = [...invoiceDecisions]
+      .filter(([, action]) => action === "keep")
+      .map(([invoiceId]) => invoiceId);
+
+    const decidedIds = [...invoiceDecisions.keys()];
 
     // ── Which lease ─────────────────────────────────────────────────────────
     // End the lease the user clicked. Without lease_id, fall back to the
@@ -167,34 +199,44 @@ export async function POST(request, { params: { id } }) {
     `;
     const tenantName = tenantRow?.[0]?.full_name || "Tenant";
 
-    // ── Prepayment (server-computed, same helper as the preview) ───────────
+    // ── Credit / prepayment (server-computed, same helper as the preview) ─
     // Only the credit held at this lease's property; refunds/write-offs already
     // posted for the tenant's leases there are deducted, so nothing is
-    // refunded twice.
-    const prepaymentBalance =
-      prepaymentHandling && prepaymentAcctId && leasePropertyId
-        ? await getPropertyPrepaymentBalance({
-            tenantId,
-            propertyId: leasePropertyId,
-          })
-        : 0;
-    const prepaymentAction = prepaymentHandling?.action;
+    // refunded twice. Always computed: the credit must end at exactly 0.
+    // (Termination does not apply credit to unpaid invoices; credit is only
+    // refunded and/or written off here.)
+    const prepaymentBalance = leasePropertyId
+      ? await getPropertyPrepaymentBalance({
+          tenantId,
+          propertyId: leasePropertyId,
+        })
+      : 0;
+    const creditSplit = splitCredit(prepaymentBalance, prepaymentHandling);
+    if (!creditSplit.ok) {
+      return Response.json({ error: creditSplit.error }, { status: 400 });
+    }
+    const prepayRefundAmount = creditSplit.refund;
+    const prepayWriteoffAmount = creditSplit.writeoff;
     const prepaymentTxnDate =
       parseDate(prepaymentHandling?.transaction_date) || terminationDate;
     const prepayRefundAccountId =
-      prepaymentAction === "refund"
+      prepayRefundAmount > 0
         ? toNumber(prepaymentHandling?.refund_account_id)
         : null;
-    const postPrepayRefund =
-      prepaymentAcctId &&
-      prepaymentBalance > 0 &&
-      prepaymentAction === "refund" &&
-      !!prepayRefundAccountId;
-    const postPrepayWriteoff =
-      prepaymentAcctId &&
-      prepaymentBalance > 0 &&
-      prepaymentAction === "writeoff" &&
-      !!retainedEarningsAcctId;
+    if (prepaymentBalance > 0 && !prepaymentAcctId) {
+      return Response.json(
+        { error: "Tenant Prepayments (2150) account is not set up" },
+        { status: 500 },
+      );
+    }
+    if (prepayWriteoffAmount > 0 && !retainedEarningsAcctId) {
+      return Response.json(
+        { error: "Retained Earnings (3200) account is not set up" },
+        { status: 500 },
+      );
+    }
+    const postPrepayRefund = prepayRefundAmount > 0 && !!prepayRefundAccountId;
+    const postPrepayWriteoff = prepayWriteoffAmount > 0;
 
     // ── Deposit (server-computed, same helper as the preview) ──────────────
     // Order (Mark's ruling): the deposit pays this lease's unpaid rent first,
@@ -203,12 +245,10 @@ export async function POST(request, { params: { id } }) {
     const rawApplications = body?.deposit_applications;
     const hasApplicationRequest =
       Array.isArray(rawApplications) && rawApplications.length > 0;
-    const depositInvolved = Boolean(depositSettlement || hasApplicationRequest);
-
-    const depositBalance =
-      depositInvolved && depositPayableAcctId
-        ? await getLeaseDepositBalance(leaseId)
-        : 0;
+    // Always computed: the deposit must end at exactly 0.
+    const depositBalance = depositPayableAcctId
+      ? await getLeaseDepositBalance(leaseId)
+      : 0;
 
     const rawDeduction = toNumber(depositSettlement?.deduction_amount);
     if (rawDeduction !== null && rawDeduction < 0) {
@@ -257,10 +297,12 @@ export async function POST(request, { params: { id } }) {
     }
 
     // The refund is whatever rent and the deduction leave — derived here, not
-    // taken from the client.
-    const netRefund = depositSettlement
-      ? depositBalance - appliedTotal - deductionAmount
-      : 0;
+    // taken from the client. It must go somewhere: with no refund account the
+    // settlement check below rejects the request.
+    const netRefund = Math.max(
+      0,
+      Math.round((depositBalance - appliedTotal - deductionAmount) * 100) / 100,
+    );
     const clientNetRefund = toNumber(depositSettlement?.net_refund);
     if (
       clientNetRefund !== null &&
@@ -287,6 +329,55 @@ export async function POST(request, { params: { id } }) {
     const postDepositForfeit =
       depositPayableAcctId && deductionAmount > 0 && !!deductionIncomeAccountId;
 
+    // ── Everything must be decided (Mark's rule) ───────────────────────────
+    // Deposit to 0, credit to 0, and a keep/void on every invoice up to the
+    // termination month that the deposit does not fully pay. Checked here
+    // with a clear list, and again inside the transaction.
+    const appliedByInvoice = new Map(
+      depositApplications.map((a) => [a.invoice_id, a.amount]),
+    );
+    const preTermInvoices = await loadPreTerminationUnpaidInvoices(
+      leaseId,
+      termYM,
+    );
+    const unpaidAfterDeposit = preTermInvoices
+      .map((inv) => ({
+        ...inv,
+        outstanding:
+          Math.round(
+            (inv.outstanding - (appliedByInvoice.get(inv.id) || 0)) * 100,
+          ) / 100,
+      }))
+      .filter((inv) => inv.outstanding > SETTLE_TOLERANCE);
+
+    const settlement = checkTerminationSettlement({
+      deposit: {
+        held: depositBalance,
+        applied: appliedTotal,
+        deduction: deductionAmount,
+        refund: netRefund,
+        hasRefundAccount: !!refundAccountId,
+        hasDeductionAccount: !!deductionIncomeAccountId,
+      },
+      credit: {
+        balance: prepaymentBalance,
+        refunded: prepayRefundAmount,
+        writtenOff: prepayWriteoffAmount,
+        hasRefundAccount: !!prepayRefundAccountId,
+      },
+      invoices: { unpaid: unpaidAfterDeposit, decisions: invoiceDecisions },
+    });
+    if (!settlement.ok) {
+      return Response.json(
+        {
+          error: `This lease can't be ended until everything is settled. ${settlement.problems.join(" ")}`,
+          code: "termination_unsettled",
+          unsettled: settlement.problems,
+        },
+        { status: 409 },
+      );
+    }
+
     // ── User-chosen accounts: type, lock and available-funds checks ────────
     // Only the accounts the user picks are checked. The fixed system accounts
     // (2200, 2150, 3200) are not.
@@ -309,7 +400,7 @@ export async function POST(request, { params: { id } }) {
       if (err) return Response.json(err.body, { status: err.status });
       refundTotals.set(
         prepayRefundAccountId,
-        (refundTotals.get(prepayRefundAccountId) || 0) + prepaymentBalance,
+        (refundTotals.get(prepayRefundAccountId) || 0) + prepayRefundAmount,
       );
     }
     if (postDepositForfeit) {
@@ -344,7 +435,7 @@ export async function POST(request, { params: { id } }) {
     // Re-check the deposit inside the transaction, after the lock: the lease
     // is still active and the deposit held is exactly what every amount
     // below was computed from. Otherwise this raises and nothing is written.
-    if (depositInvolved && depositPayableAcctId) {
+    if (depositPayableAcctId) {
       ops.push(
         sql(
           guardSql(
@@ -354,6 +445,21 @@ export async function POST(request, { params: { id } }) {
             "$1::int",
           ),
           [leaseId, depositPayableAcctId, depositBalance],
+        ),
+      );
+    }
+
+    // Same for the credit at this property: still exactly what the refund
+    // and write-off below were computed from.
+    if (leasePropertyId) {
+      ops.push(
+        sql(
+          guardSql(
+            `ABS(${propertyCreditSql("$2::int", "$3::int")} - $4::numeric) < ${SETTLE_TOLERANCE}`,
+            "end_lease_credit",
+            "$1::int",
+          ),
+          [leaseId, tenantId, leasePropertyId, prepaymentBalance],
         ),
       );
     }
@@ -382,6 +488,23 @@ export async function POST(request, { params: { id } }) {
       );
     }
     const applicationResultIndex = ops.length - depositApplications.length;
+
+    // After the deposit has paid rent: every invoice up to the termination
+    // month that still has money owing must carry a keep/void decision.
+    ops.push(
+      sql(
+        guardSql(
+          `NOT EXISTS (
+             SELECT 1 FROM invoices
+             WHERE ${preTerminationUnpaidWhere("$1::int", "$2::int")}
+               AND NOT (id = ANY($3::int[]))
+           )`,
+          "end_lease_invoices",
+          "$1::int",
+        ),
+        [leaseId, termYM, decidedIds],
+      ),
+    );
 
     // 2-3: unit, invoice void/write-off of whatever is still unpaid, flags.
     ops.push(
@@ -502,7 +625,7 @@ export async function POST(request, { params: { id } }) {
       );
     }
 
-    // 6: prepayment GL entry
+    // 6: credit (prepayment) — refunded and/or written off, so it ends at 0
     if (postPrepayRefund) {
       ops.push(
         sql(
@@ -516,17 +639,18 @@ export async function POST(request, { params: { id } }) {
            WHERE ${LEASE_ACTIVE(8)}`,
           [
             prepaymentTxnDate,
-            `Prepayment refund - ${tenantName}`,
+            `Prepayment refund - ${tenantName} (PREPAY-REFUND-${leaseId})`,
             `PREPAY-REFUND-${leaseId}`,
             prepaymentAcctId,
             prepayRefundAccountId,
-            prepaymentBalance,
+            prepayRefundAmount,
             perm.staff.id,
             leaseId,
           ],
         ),
       );
-    } else if (postPrepayWriteoff) {
+    }
+    if (postPrepayWriteoff) {
       ops.push(
         sql(
           `INSERT INTO transactions (
@@ -539,14 +663,41 @@ export async function POST(request, { params: { id } }) {
            WHERE ${LEASE_ACTIVE(8)}`,
           [
             prepaymentTxnDate,
-            `Prepayment write-off - ${tenantName}`,
+            `Prepayment write-off - ${tenantName} (PREPAY-WRITEOFF-${leaseId})`,
             `PREPAY-WRITEOFF-${leaseId}`,
             prepaymentAcctId,
             retainedEarningsAcctId,
-            prepaymentBalance,
+            prepayWriteoffAmount,
             perm.staff.id,
             leaseId,
           ],
+        ),
+      );
+    }
+
+    // 7: nothing left undecided — the deposit and the credit are both 0 after
+    // the postings above. Otherwise this raises and nothing is written.
+    if (depositPayableAcctId) {
+      ops.push(
+        sql(
+          guardSql(
+            `ABS(${depositBalanceSql("$2::int", "$1::int")}) < ${SETTLE_TOLERANCE}`,
+            "end_lease_deposit_zero",
+            "$1::int",
+          ),
+          [leaseId, depositPayableAcctId],
+        ),
+      );
+    }
+    if (leasePropertyId) {
+      ops.push(
+        sql(
+          guardSql(
+            `${propertyCreditSql("$2::int", "$3::int")} < ${SETTLE_TOLERANCE}`,
+            "end_lease_credit_zero",
+            "$1::int",
+          ),
+          [leaseId, tenantId, leasePropertyId],
         ),
       );
     }
@@ -577,10 +728,15 @@ export async function POST(request, { params: { id } }) {
       if (statusRows?.[0]?.status !== "active") {
         return Response.json({ error: "Lease already ended" }, { status: 409 });
       }
+      const label = depositGuardLabel(txError);
+      const message =
+        GUARD_MESSAGES[label] ||
+        "The deposit or this lease's invoices changed while you were working. Reload and try again.";
       return Response.json(
         {
-          error:
-            "The deposit or this lease's invoices changed while you were working. Reload and try again.",
+          error: message,
+          code: "termination_unsettled",
+          unsettled: [message],
         },
         { status: 409 },
       );
@@ -635,6 +791,39 @@ export async function POST(request, { params: { id } }) {
         "Lease ended, but the rent accrual resync failed — Due to Landlords and tenant receivables may be briefly out of date until the next sync.";
     }
 
+    const settlementRecord = {
+      deposit: {
+        held: depositBalance,
+        applied_to_rent: appliedTotal,
+        applications: appliedRows,
+        deduction: deductionAmount,
+        deduction_income_account_id: postDepositForfeit
+          ? deductionIncomeAccountId
+          : null,
+        refund: postDepositRefund ? netRefund : 0,
+        refund_account_id: postDepositRefund ? refundAccountId : null,
+        left: 0,
+      },
+      credit: {
+        property_id: leasePropertyId,
+        balance: prepaymentBalance,
+        refunded: postPrepayRefund ? prepayRefundAmount : 0,
+        refund_account_id: postPrepayRefund ? prepayRefundAccountId : null,
+        written_off: postPrepayWriteoff ? prepayWriteoffAmount : 0,
+        left: 0,
+      },
+      invoices: {
+        kept_open: unpaidAfterDeposit
+          .filter((inv) => invoiceDecisions.get(inv.id) === "keep")
+          .map((inv) => ({ invoice_id: inv.id, outstanding: inv.outstanding })),
+        voided: unpaidAfterDeposit
+          .filter((inv) => invoiceDecisions.get(inv.id) === "void")
+          .map((inv) => ({ invoice_id: inv.id, outstanding: inv.outstanding })),
+        kept_open_total: settlement.invoices.keptTotal,
+        voided_total: settlement.invoices.voidedTotal,
+      },
+    };
+
     await writeAuditLog({
       staffId: perm.staff.id,
       action: "lease.end",
@@ -649,6 +838,8 @@ export async function POST(request, { params: { id } }) {
         deposit_applied_total: appliedTotal,
         deposit_deduction: deductionAmount,
         deposit_refund: netRefund,
+        // The three-part settlement: each part ends at 0 / fully decided.
+        settlement: settlementRecord,
       },
       ipAddress: perm.ipAddress,
     });
@@ -672,6 +863,7 @@ export async function POST(request, { params: { id } }) {
       deposit_applications: appliedRows,
       prepayment_handled: prepaymentHandled,
       prepayment_action: prepaymentHandling?.action || null,
+      settlement: settlementRecord,
       ...(accrualResyncWarning
         ? { accrual_resync_warning: accrualResyncWarning }
         : {}),
