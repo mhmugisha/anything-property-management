@@ -79,6 +79,14 @@ function addToTotals(acc, r) {
   acc.balance += displayAmount(r.balance);
 }
 
+// Rent is null on a lease row that doesn't carry the unit's rent this month
+// (the departed tenant when a unit changed hands). Shown as "—", adds 0.
+const rentCell = (rent) =>
+  rent === null || rent === undefined ? "—" : formatCurrencyUGX(rent);
+
+// One unit can have two lease rows in a month, so the key is the lease.
+const rowKey = (r) => r.lease_id ?? `u${r.unit_id}`;
+
 const naturalCompare = (a, b) =>
   String(a ?? "").localeCompare(String(b ?? ""), undefined, {
     numeric: true,
@@ -86,7 +94,9 @@ const naturalCompare = (a, b) =>
   });
 
 // Same approach as Open Balances: group by property_id, properties sorted
-// by name, units in natural order (1, 2, 10).
+// by name, units in natural order (1, 2, 10). A unit can have several lease
+// rows in a month (one tenant left, another moved in): those follow lease
+// start date.
 function groupRowsByProperty(rows) {
   const byProperty = new Map();
   for (const r of rows) {
@@ -107,7 +117,12 @@ function groupRowsByProperty(rows) {
 
   const groups = [...byProperty.values()];
   for (const g of groups) {
-    g.rows.sort((a, b) => naturalCompare(a.unit_number, b.unit_number));
+    g.rows.sort(
+      (a, b) =>
+        naturalCompare(a.unit_number, b.unit_number) ||
+        String(a.lease_start ?? "").localeCompare(String(b.lease_start ?? "")) ||
+        (a.lease_id ?? 0) - (b.lease_id ?? 0),
+    );
   }
   groups.sort(
     (a, b) =>
@@ -276,7 +291,10 @@ export function PaymentStatusReport({ userLoading, user, canViewReports }) {
           "Unit No.": r.unit_number,
           Tenant: r.tenant_name,
           Phone: r.tenant_phone,
-          Rent: displayAmount(r.rent),
+          Rent:
+            r.rent === null || r.rent === undefined
+              ? "—"
+              : displayAmount(r.rent),
           Status: r.status,
           Property: r.property_name,
           Arrears: displayAmount(r.arrears),
@@ -605,7 +623,7 @@ function ReportTable({
               </tr>
 
               {g.rows.map((r) => (
-                <tr key={r.unit_id} className="border-b hover:bg-slate-50">
+                <tr key={rowKey(r)} className="border-b hover:bg-slate-50">
                   <td className="py-2 pr-3 font-medium text-slate-800">
                     {r.unit_number}
                   </td>
@@ -613,7 +631,7 @@ function ReportTable({
                   <td className="py-2 pr-3 text-slate-700">{r.tenant_name}</td>
                   <td className="py-2 pr-3 text-slate-700">{r.tenant_phone}</td>
                   <td className="py-2 pr-3 text-right text-slate-700">
-                    {formatCurrencyUGX(r.rent)}
+                    {rentCell(r.rent)}
                   </td>
                   <td className="py-2 pr-3 text-right text-slate-700">
                     {formatCurrencyUGX(r.arrears)}
