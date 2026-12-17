@@ -148,7 +148,20 @@ describe("checkInvoicesSettled", () => {
     });
     expect(r.settled).toBe(false);
     expect(r.undecided).toEqual([2]);
-    expect(r.problems[0]).toContain("#2");
+    expect(r.problems[0]).toContain("Invoice #2");
+  });
+
+  it("names undecided invoices by description, else month/year", () => {
+    const r = checkInvoicesSettled({
+      unpaid: [
+        { id: 1, outstanding: 100, description: "Rent for: September 2026" },
+        { id: 2, outstanding: 100, invoice_month: 10, invoice_year: 2026 },
+      ],
+      decisions: {},
+    });
+    expect(r.problems[0]).toBe(
+      "2 unpaid invoices have no decision — choose Keep open or Void for: Rent for: September 2026, Invoice for 10/2026.",
+    );
   });
 
   it("counts kept and voided with totals; works with a Map", () => {

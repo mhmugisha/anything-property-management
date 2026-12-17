@@ -132,6 +132,21 @@ export function checkCreditSettled({
   };
 }
 
+/**
+ * How an invoice is named to the user: its description, else
+ * "Invoice for MM/YYYY", else "Invoice #id".
+ */
+export function invoiceLabel(inv) {
+  const desc = String(inv?.description || "").trim();
+  if (desc) return desc;
+  const m = Number(inv?.invoice_month);
+  const y = Number(inv?.invoice_year);
+  if (m >= 1 && m <= 12 && y > 0) {
+    return `Invoice for ${String(m).padStart(2, "0")}/${y}`;
+  }
+  return `Invoice #${inv?.id}`;
+}
+
 function decisionFor(decisions, id) {
   if (!decisions) return undefined;
   if (decisions instanceof Map) {
@@ -143,7 +158,9 @@ function decisionFor(decisions, id) {
 /**
  * Invoices: every unpaid invoice (outstanding after the deposit > 0) must be
  * "keep" or "void". A missing decision is never treated as keep.
- * unpaid: [{ id, outstanding }]; decisions: Map or object id -> action.
+ * unpaid: [{ id, outstanding, description?, invoice_month?, invoice_year? }];
+ * decisions: Map or object id -> action. Undecided invoices are named by
+ * invoiceLabel in the message.
  */
 export function checkInvoicesSettled({ unpaid = [], decisions = {} } = {}) {
   let kept = 0;
@@ -151,6 +168,7 @@ export function checkInvoicesSettled({ unpaid = [], decisions = {} } = {}) {
   let voided = 0;
   let voidedTotal = 0;
   const undecided = [];
+  const undecidedLabels = [];
 
   for (const inv of unpaid || []) {
     const outstanding = round2(inv.outstanding);
@@ -164,6 +182,7 @@ export function checkInvoicesSettled({ unpaid = [], decisions = {} } = {}) {
       voidedTotal = round2(voidedTotal + outstanding);
     } else {
       undecided.push(Number(inv.id));
+      undecidedLabels.push(invoiceLabel(inv));
     }
   }
 
@@ -171,9 +190,7 @@ export function checkInvoicesSettled({ unpaid = [], decisions = {} } = {}) {
   if (undecided.length > 0) {
     const n = undecided.length;
     problems.push(
-      `${n} unpaid ${plural(n, "invoice has", "invoices have")} no decision — choose Keep open or Void for each (invoice ${undecided
-        .map((id) => `#${id}`)
-        .join(", ")}).`,
+      `${n} unpaid ${plural(n, "invoice has", "invoices have")} no decision — choose Keep open or Void for: ${undecidedLabels.join(", ")}.`,
     );
   }
 

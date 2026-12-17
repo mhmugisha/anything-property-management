@@ -72,21 +72,24 @@ function InvoiceRow({ invoice, action, onChange }) {
         </div>
         <div className="text-xs text-slate-500">
           Outstanding: UGX {fmt(invoice.outstanding)}
-          {!action ? (
-            <span className="ml-2 text-amber-700 font-medium">
-              Choose one
-            </span>
-          ) : null}
+          {action === "keep" ? (
+            <span className="ml-2 text-amber-700 font-medium">Kept open</span>
+          ) : action === "void" ? (
+            <span className="ml-2 text-rose-700 font-medium">Voided</span>
+          ) : (
+            <span className="ml-2 text-slate-500 italic">Choose one</span>
+          )}
         </div>
       </div>
-      <div className="flex items-center gap-2 flex-shrink-0">
+      <div className="flex flex-wrap items-center gap-2 sm:flex-shrink-0">
         <button
           type="button"
           onClick={() => onChange(invoice.id, "keep")}
-          className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+          aria-pressed={action === "keep"}
+          className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors ${
             action === "keep"
-              ? "bg-slate-800 text-white"
-              : "bg-gray-100 text-slate-600 hover:bg-gray-200"
+              ? "bg-amber-500 border-amber-500 text-white"
+              : "bg-white border-amber-300 text-amber-800 hover:bg-amber-50"
           }`}
         >
           Keep open (tenant still owes)
@@ -94,10 +97,11 @@ function InvoiceRow({ invoice, action, onChange }) {
         <button
           type="button"
           onClick={() => onChange(invoice.id, "void")}
-          className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+          aria-pressed={action === "void"}
+          className={`flex-1 sm:flex-none px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors ${
             action === "void"
-              ? "bg-rose-600 text-white"
-              : "bg-gray-100 text-slate-600 hover:bg-gray-200"
+              ? "bg-rose-600 border-rose-600 text-white"
+              : "bg-white border-rose-300 text-rose-700 hover:bg-rose-50"
           }`}
         >
           Void
@@ -283,6 +287,9 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
     invoices: {
       unpaid: unpaidAfterDeposit.map((inv) => ({
         id: inv.id,
+        description: inv.description,
+        invoice_month: inv.invoice_month,
+        invoice_year: inv.invoice_year,
         outstanding: remainingAfterDeposit(inv),
       })),
       decisions: invoiceActions,
