@@ -10,6 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useTerminationSummary, useEndTenantLease } from "@/hooks/useTenants";
+import { MoneyInput } from "@/components/MoneyInput";
 import { sortInvoicesOldestFirst } from "@/utils/depositAllocation";
 import {
   checkTerminationSettlement,
@@ -662,16 +663,20 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                                   </span>
                                 </label>
                                 <div className="sm:w-36">
-                                  <input
-                                    type="text"
-                                    inputMode="numeric"
+                                  <label
+                                    htmlFor={`deposit-apply-${inv.id}`}
+                                    className="sr-only"
+                                  >
+                                    Amount applied from deposit
+                                  </label>
+                                  <MoneyInput
+                                    id={`deposit-apply-${inv.id}`}
                                     disabled={!ticked}
-                                    aria-label="Amount applied from deposit"
                                     value={applyAmounts[inv.id] ?? ""}
-                                    onChange={(e) =>
+                                    onChange={(val) =>
                                       setApplyAmounts((prev) => ({
                                         ...prev,
-                                        [inv.id]: e.target.value.replace(/[^\d]/g, ""),
+                                        [inv.id]: val,
                                       }))
                                     }
                                     className={`w-full px-3 py-1.5 rounded-lg border text-sm text-right focus:outline-none focus:ring-2 focus:ring-slate-300 disabled:bg-gray-50 disabled:text-slate-400 ${
@@ -711,15 +716,12 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                     <label className="block text-xs text-slate-600 mb-1">
                       Deduction (damage, cleaning, etc.) — 0 = refund the rest
                     </label>
-                    <input
-                      type="number"
-                      min="0"
-                      max={remainingDeposit}
+                    <MoneyInput
                       value={depositForm.deduction_amount}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setDepositForm((f) => ({
                           ...f,
-                          deduction_amount: e.target.value,
+                          deduction_amount: val,
                         }))
                       }
                       className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300"
@@ -936,14 +938,12 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                         Amount to refund{" "}
                         <span className="text-rose-500">*</span>
                       </label>
-                      <input
-                        type="text"
-                        inputMode="decimal"
+                      <MoneyInput
                         value={prepaymentForm.refund_amount}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setPrepaymentForm((f) => ({
                             ...f,
-                            refund_amount: e.target.value.replace(/[^\d.]/g, ""),
+                            refund_amount: val,
                           }))
                         }
                         className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm text-right focus:outline-none focus:ring-2 focus:ring-slate-300"
