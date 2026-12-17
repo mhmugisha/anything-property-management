@@ -6,9 +6,8 @@ import {
 } from "@/app/api/utils/accounting";
 import { resolveAccountIntent } from "@/app/api/utils/cil/bindings";
 import { getInvoiceLiveApplied } from "@/app/api/utils/payments/liveAllocations";
+import { depositApplicationStatement } from "@/app/api/utils/leases/depositApplication";
 import {
-  DEPOSIT_PAYMENT_METHOD,
-  depositBalanceSql,
   loadLeaseForDeposit,
   parseActionDate,
   parseAmount,
@@ -19,7 +18,8 @@ import {
  * POST /api/leases/[id]/deposit/apply
  * Pay (part of) one of this lease's invoices from its security deposit.
  *
- * Writes, in one statement:
+ * Writes, in one statement (depositApplicationStatement, shared with
+ * end-lease):
  *   - payments row (payment_method 'security_deposit', approved)
  *   - payment_invoice_allocations row; invoices.paid_amount/status, the same
  *     way POST /api/payments (pay a specific invoice) does
@@ -158,127 +158,27 @@ export async function POST(request, { params: { id } }) {
     const propertyId =
       toNumber(invoice.property_id) || toNumber(lease.property_id);
     const landlordId = toNumber(invoice.landlord_id);
-    const reference = `SD-APPLY-${leaseId}-${invoiceId}`;
     const tenantName = lease.tenant_name || "Tenant";
-    const paymentDescription = invoice.description || "Paid from security deposit";
-    const glDescription = `Security deposit applied - ${tenantName} - ${invoice.description || `Invoice #${invoiceId}`}`;
 
-    // Live allocations on the invoice (same definition as
-    // getInvoiceLiveApplied), re-read inside the statement.
-    const liveSql = `COALESCE((
-      SELECT SUM(pia.amount_applied)
-      FROM payment_invoice_allocations pia
-      JOIN payments lp ON lp.id = pia.payment_id
-      WHERE pia.invoice_id = i.id
-        AND lp.is_reversed = false
-        AND COALESCE(lp.approval_status, 'approved') = 'approved'
-    ), 0)`;
-
-    // Statements 1-2 lock the lease and invoice; statement 3 re-checks every
-    // guard on a snapshot taken after the locks and writes all rows or none.
+    // Statements 1-2 lock the lease and invoice; statement 3 (shared with
+    // end-lease) re-checks every guard on a snapshot taken after the locks and
+    // writes all rows or none.
     const [, , rows] = await sql.transaction([
       sql(`SELECT id FROM leases WHERE id = $1 FOR UPDATE`, [leaseId]),
       sql(`SELECT id FROM invoices WHERE id = $1 FOR UPDATE`, [invoiceId]),
-      sql(
-        `WITH ok AS (
-           SELECT 1
-           FROM leases l
-           JOIN invoices i ON i.id = $2::int
-           WHERE l.id = $1::int
-             AND l.status = 'active'
-             AND i.lease_id = $1::int
-             AND COALESCE(i.is_deleted, false) = false
-             AND COALESCE(i.status, '') NOT IN ('void', 'paid')
-             AND COALESCE(i.approval_status, 'approved') = 'approved'
-             AND i.amount - GREATEST(COALESCE(i.paid_amount, 0), ${liveSql}) >= $3::numeric
-             AND ${depositBalanceSql("$4::int", "$1::int")} >= $3::numeric
-         ),
-         new_payment AS (
-           INSERT INTO payments (
-             lease_id, tenant_id, property_id,
-             payment_date, amount, currency, payment_method,
-             reference_number,
-             recorded_by, notes,
-             period_month, period_year,
-             description,
-             approval_status, approved_by, approved_at
-           )
-           SELECT
-             $1::int, i.tenant_id, $5::int,
-             $6::date, $3::numeric, COALESCE(i.currency, 'UGX'), '${DEPOSIT_PAYMENT_METHOD}',
-             $7::text,
-             $8::int, 'Paid from security deposit',
-             NULL, NULL,
-             $9::text,
-             'approved', $8::int, now()
-           FROM invoices i
-           WHERE i.id = $2::int
-             AND EXISTS (SELECT 1 FROM ok)
-           RETURNING *
-         ),
-         new_allocation AS (
-           INSERT INTO payment_invoice_allocations (payment_id, invoice_id, amount_applied)
-           SELECT id, $2::int, $3::numeric FROM new_payment
-           RETURNING id
-         ),
-         updated_invoice AS (
-           UPDATE invoices
-           SET paid_amount = paid_amount + $3::numeric,
-               status = CASE
-                 WHEN (paid_amount + $3::numeric) >= amount THEN 'paid'
-                 ELSE 'open'
-               END
-           WHERE id = $2::int
-             AND EXISTS (SELECT 1 FROM new_payment)
-           RETURNING id, amount, paid_amount, status
-         ),
-         gl AS (
-           INSERT INTO transactions (
-             transaction_date, description, reference_number,
-             debit_account_id, credit_account_id,
-             amount, currency, created_by,
-             landlord_id, property_id,
-             source_type, source_id,
-             approval_status, approved_by, approved_at
-           )
-           SELECT
-             $6::date, $10::text, $7::text,
-             $4::int, $11::int,
-             $3::numeric, np.currency, $8::int,
-             $12::int, $5::int,
-             'payment', np.id,
-             'approved', $8::int, now()
-           FROM new_payment np
-           RETURNING id
-         ),
-         upd_lease AS (
-           UPDATE leases
-           SET deposit_amount = GREATEST(0, COALESCE(deposit_amount, 0) - $3::numeric)
-           WHERE id = $1::int
-             AND EXISTS (SELECT 1 FROM new_payment)
-           RETURNING deposit_amount
-         )
-         SELECT
-           (SELECT row_to_json(p) FROM new_payment p) AS payment,
-           (SELECT row_to_json(u) FROM updated_invoice u) AS invoice,
-           (SELECT id FROM new_allocation) AS allocation_id,
-           (SELECT id FROM gl) AS transaction_id,
-           (SELECT deposit_amount FROM upd_lease) AS deposit_amount`,
-        [
-          leaseId,
-          invoiceId,
-          amount,
-          depositAcctId,
-          propertyId,
-          paymentDate,
-          reference,
-          perm.staff.id,
-          paymentDescription,
-          glDescription,
-          receivableAcctId,
-          landlordId,
-        ],
-      ),
+      depositApplicationStatement({
+        leaseId,
+        invoiceId,
+        amount,
+        depositAcctId,
+        receivableAcctId,
+        propertyId,
+        landlordId,
+        date: paymentDate,
+        staffId: perm.staff.id,
+        paymentDescription: invoice.description || "Paid from security deposit",
+        glDescription: `Security deposit applied - ${tenantName} - ${invoice.description || `Invoice #${invoiceId}`}`,
+      }),
     ]);
 
     const result = rows?.[0] || {};
@@ -318,7 +218,7 @@ export async function POST(request, { params: { id } }) {
         transaction_id: Number(result.transaction_id),
         debit_account_id: depositAcctId,
         credit_account_id: receivableAcctId,
-        reference_number: reference,
+        reference_number: result.payment.reference_number,
         invoice: result.invoice,
         deposit_amount: Number(result.deposit_amount || 0),
         deposit_held: heldAfter,

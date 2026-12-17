@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { X, ChevronRight, ChevronLeft, AlertTriangle } from "lucide-react";
 import { useTerminationSummary, useEndTenantLease } from "@/hooks/useTenants";
+import { sortInvoicesOldestFirst } from "@/utils/depositAllocation";
 
 const TOTAL_STEPS = 5;
 
@@ -110,6 +111,11 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
     transaction_date: today,
   });
   const [submitError, setSubmitError] = useState(null);
+  // Deposit pays unpaid rent first (default on). applyAmounts: invoice id ->
+  // amount typed (string); applyChecked: invoice id -> ticked.
+  const [applyDeposit, setApplyDeposit] = useState(true);
+  const [applyAmounts, setApplyAmounts] = useState({});
+  const [applyChecked, setApplyChecked] = useState({});
 
   const summaryQuery = useTerminationSummary(leaseId, terminationDate, true);
   const summary = summaryQuery.data;
@@ -118,13 +124,67 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
 
   const hasDeposit = summary?.deposit?.has_deposit === true;
   const hasPositivePrepayment = (summary?.prepayment?.balance || 0) > 0;
-  const hasPreTermInvoices = (summary?.pre_term_invoices || []).length > 0;
+  const depositBalance = summary?.deposit?.balance || 0;
+  const depositInvoices = useMemo(
+    () => sortInvoicesOldestFirst(summary?.deposit?.open_invoices || []),
+    [summary?.deposit?.open_invoices],
+  );
 
-  // Compute step indices dynamically based on what's applicable
+  // Proposal from the server (oldest first, capped); re-applied whenever the
+  // summary changes (e.g. a new termination date).
+  useEffect(() => {
+    const proposal = summary?.deposit?.proposed_applications || [];
+    const amounts = {};
+    const checked = {};
+    for (const inv of summary?.deposit?.open_invoices || []) {
+      const p = proposal.find((a) => Number(a.invoice_id) === Number(inv.id));
+      amounts[inv.id] = p ? String(p.amount) : "";
+      checked[inv.id] = !!p;
+    }
+    setApplyAmounts(amounts);
+    setApplyChecked(checked);
+  }, [summary?.deposit?.proposed_applications, summary?.deposit?.open_invoices]);
+
+  // What the user has chosen to apply: invoice id -> amount.
+  const appliedById = useMemo(() => {
+    const out = {};
+    if (!applyDeposit) return out;
+    for (const inv of depositInvoices) {
+      if (!applyChecked[inv.id]) continue;
+      const n = Number(String(applyAmounts[inv.id] || "").replace(/,/g, ""));
+      if (Number.isFinite(n) && n > 0) out[inv.id] = n;
+    }
+    return out;
+  }, [applyDeposit, applyChecked, applyAmounts, depositInvoices]);
+  const appliedTotal = Object.values(appliedById).reduce((s, n) => s + n, 0);
+  const remainingDeposit = Math.max(0, depositBalance - appliedTotal);
+
+  const applyErrors = useMemo(() => {
+    const errs = {};
+    for (const inv of depositInvoices) {
+      const n = appliedById[inv.id];
+      if (n === undefined) continue;
+      if (!Number.isInteger(n)) errs[inv.id] = "Whole amounts only";
+      else if (n > inv.outstanding) errs[inv.id] = "More than outstanding";
+    }
+    return errs;
+  }, [appliedById, depositInvoices]);
+
+  // Outstanding after the deposit is applied, for the keep/void step.
+  const remainingAfterDeposit = (inv) =>
+    Math.max(0, Number(inv.outstanding || 0) - (appliedById[inv.id] || 0));
+  const unpaidAfterDeposit = (summary?.pre_term_invoices || []).filter(
+    (inv) => remainingAfterDeposit(inv) > 0,
+  );
+  const hasPreTermInvoices = unpaidAfterDeposit.length > 0;
+
+  // Compute step indices dynamically based on what's applicable. The deposit
+  // comes before keep/void: it pays unpaid rent first, and keep/void then
+  // covers only what is still unpaid.
   const steps = [
     "termination_date",
-    hasPreTermInvoices ? "pre_term_invoices" : null,
     hasDeposit ? "deposit" : null,
+    hasPreTermInvoices ? "pre_term_invoices" : null,
     hasPositivePrepayment ? "prepayment" : null,
     "confirm",
   ].filter(Boolean);
@@ -160,13 +220,27 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
     setPrepaymentForm((f) => ({ ...f, transaction_date: terminationDate }));
   }, [terminationDate]);
 
-  const depositBalance = summary?.deposit?.balance || 0;
   const deductionAmount = Number(depositForm.deduction_amount) || 0;
-  const netRefund = Math.max(0, depositBalance - deductionAmount);
+  const netRefund = Math.max(0, remainingDeposit - deductionAmount);
+
+  const depositStepError =
+    Object.keys(applyErrors).length > 0
+      ? "Fix the amounts applied to rent."
+      : appliedTotal > depositBalance
+        ? "More applied to rent than the deposit held."
+        : deductionAmount > remainingDeposit
+          ? "The deduction is more than the deposit left after rent."
+          : null;
 
   function buildPayload() {
-    const invoiceHandling = Object.entries(invoiceActions).map(
-      ([invoice_id, action]) => ({ invoice_id: Number(invoice_id), action }),
+    // Keep/void only for what is still unpaid after the deposit.
+    const stillUnpaid = new Set(unpaidAfterDeposit.map((inv) => String(inv.id)));
+    const invoiceHandling = Object.entries(invoiceActions)
+      .filter(([invoice_id]) => stillUnpaid.has(String(invoice_id)))
+      .map(([invoice_id, action]) => ({ invoice_id: Number(invoice_id), action }));
+
+    const depositApplications = Object.entries(appliedById).map(
+      ([invoice_id, amount]) => ({ invoice_id: Number(invoice_id), amount }),
     );
 
     let depositSettlement = null;
@@ -210,6 +284,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
       lease_id: leaseId,
       termination_date: terminationDate,
       invoice_handling: invoiceHandling,
+      deposit_applications: depositApplications,
       deposit_settlement: depositSettlement,
       prepayment_handling: prepaymentHandling,
     };
@@ -329,18 +404,19 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
               {currentStepName === "pre_term_invoices" && (
                 <div>
                   <SectionLabel>
-                    Step 2 — Review unpaid invoices before termination
+                    {`Step ${steps.indexOf("pre_term_invoices") + 1} — Review unpaid invoices before termination`}
                   </SectionLabel>
                   <p className="text-sm text-slate-600 mb-4">
                     These invoices are dated on or before the termination date
-                    and still have an outstanding balance. Choose to keep them
-                    open or void them.
+                    and still have an outstanding balance
+                    {appliedTotal > 0 ? " after the deposit is applied" : ""}.
+                    Choose to keep them open or void them.
                   </p>
                   <div>
-                    {(summary?.pre_term_invoices || []).map((inv) => (
+                    {unpaidAfterDeposit.map((inv) => (
                       <InvoiceRow
                         key={inv.id}
-                        invoice={inv}
+                        invoice={{ ...inv, outstanding: remainingAfterDeposit(inv) }}
                         action={invoiceActions[inv.id] || "keep"}
                         onChange={(invoiceId, action) =>
                           setInvoiceActions((prev) => ({
@@ -352,9 +428,9 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                     ))}
                   </div>
                   {(() => {
-                    const keptTotal = (summary?.pre_term_invoices || [])
+                    const keptTotal = unpaidAfterDeposit
                       .filter((inv) => (invoiceActions[inv.id] || "keep") === "keep")
-                      .reduce((s, inv) => s + inv.outstanding, 0);
+                      .reduce((s, inv) => s + remainingAfterDeposit(inv), 0);
                     return keptTotal > 0 ? (
                       <div className="mt-3 text-sm text-amber-700 font-medium">
                         UGX {fmt(keptTotal)} will remain open.
@@ -378,14 +454,112 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                     </span>
                   </div>
 
+                  {depositInvoices.length > 0 ? (
+                    <div className="rounded-xl border border-gray-200 p-3 space-y-3">
+                      <label className="flex items-start gap-2 text-sm text-slate-800 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5"
+                          checked={applyDeposit}
+                          onChange={(e) => setApplyDeposit(e.target.checked)}
+                        />
+                        <span>
+                          <span className="font-medium">
+                            Apply deposit to unpaid invoices on this lease
+                          </span>
+                          <span className="block text-xs text-slate-500">
+                            Unpaid rent is paid from the deposit first, oldest
+                            invoice first.
+                          </span>
+                        </span>
+                      </label>
+
+                      {applyDeposit ? (
+                        <div className="divide-y divide-gray-100">
+                          {depositInvoices.map((inv) => {
+                            const ticked = !!applyChecked[inv.id];
+                            const err = applyErrors[inv.id];
+                            return (
+                              <div
+                                key={inv.id}
+                                className="py-2 flex flex-col sm:flex-row sm:items-center gap-2"
+                              >
+                                <label className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    className="mt-0.5"
+                                    checked={ticked}
+                                    onChange={(e) =>
+                                      setApplyChecked((prev) => ({
+                                        ...prev,
+                                        [inv.id]: e.target.checked,
+                                      }))
+                                    }
+                                  />
+                                  <span className="min-w-0">
+                                    <span className="block text-sm text-slate-800 truncate">
+                                      {inv.description ||
+                                        `Rent – ${inv.invoice_month}/${inv.invoice_year}`}
+                                    </span>
+                                    <span className="block text-xs text-slate-500">
+                                      Outstanding: UGX {fmt(inv.outstanding)}
+                                    </span>
+                                  </span>
+                                </label>
+                                <div className="sm:w-36">
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    disabled={!ticked}
+                                    aria-label="Amount applied from deposit"
+                                    value={applyAmounts[inv.id] ?? ""}
+                                    onChange={(e) =>
+                                      setApplyAmounts((prev) => ({
+                                        ...prev,
+                                        [inv.id]: e.target.value.replace(/[^\d]/g, ""),
+                                      }))
+                                    }
+                                    className={`w-full px-3 py-1.5 rounded-lg border text-sm text-right focus:outline-none focus:ring-2 focus:ring-slate-300 disabled:bg-gray-50 disabled:text-slate-400 ${
+                                      err ? "border-rose-300" : "border-gray-200"
+                                    }`}
+                                    placeholder="0"
+                                  />
+                                  {err ? (
+                                    <div className="text-[11px] text-rose-600 mt-0.5 text-right">
+                                      {err}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+
+                      <div className="flex justify-between text-sm">
+                        <span className="text-slate-600">Applied to rent</span>
+                        <span className="font-semibold text-slate-800">
+                          UGX {fmt(appliedTotal)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-sm">
+                    <span className="text-slate-600">Remaining deposit:</span>{" "}
+                    <span className="font-semibold text-slate-800">
+                      UGX {fmt(remainingDeposit)}
+                    </span>
+                  </div>
+
                   <div>
                     <label className="block text-xs text-slate-600 mb-1">
-                      Deduction amount (0 = full refund)
+                      Deduction (damage, cleaning, etc.) — 0 = refund the rest
                     </label>
                     <input
                       type="number"
                       min="0"
-                      max={depositBalance}
+                      max={remainingDeposit}
                       value={depositForm.deduction_amount}
                       onChange={(e) =>
                         setDepositForm((f) => ({
@@ -452,7 +626,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                     >
                       UGX {fmt(netRefund)}
                     </span>
-                    {netRefund === 0 && deductionAmount >= depositBalance && (
+                    {netRefund === 0 && deductionAmount > 0 && deductionAmount >= remainingDeposit && (
                       <span className="ml-2 text-slate-500 text-xs">
                         (Full forfeit — no cash out)
                       </span>
@@ -501,6 +675,12 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                       className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300"
                     />
                   </div>
+
+                  {depositStepError ? (
+                    <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 text-sm text-rose-700">
+                      {depositStepError}
+                    </div>
+                  ) : null}
                 </div>
               )}
 
@@ -677,14 +857,29 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                       );
                     })()}
 
+                    {hasDeposit && appliedTotal > 0 && (
+                      <div className="flex justify-between px-4 py-3">
+                        <span className="text-slate-500">Deposit applied to rent</span>
+                        <span className="font-medium text-slate-800">
+                          UGX {fmt(appliedTotal)}
+                          <span className="text-slate-500 font-normal ml-1">
+                            ({Object.keys(appliedById).length} invoice
+                            {Object.keys(appliedById).length !== 1 ? "s" : ""})
+                          </span>
+                        </span>
+                      </div>
+                    )}
+
                     {hasDeposit && (
                       <div className="flex justify-between px-4 py-3">
                         <span className="text-slate-500">Deposit</span>
                         <span className="font-medium text-slate-800">
                           {netRefund > 0
                             ? `Refund UGX ${fmt(netRefund)}`
-                            : deductionAmount >= depositBalance
-                              ? "Full forfeit"
+                            : remainingDeposit === 0 && appliedTotal > 0
+                              ? "All applied to rent"
+                              : deductionAmount > 0 && deductionAmount >= remainingDeposit
+                              ? "Rest forfeited"
                               : `Refund UGX ${fmt(netRefund)}`}
                           {deductionAmount > 0 && (
                             <span className="text-slate-500 font-normal ml-1">
@@ -747,7 +942,11 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
             <button
               type="button"
               onClick={nextStep}
-              disabled={isLoading || summaryQuery.isError}
+              disabled={
+                isLoading ||
+                summaryQuery.isError ||
+                (currentStepName === "deposit" && !!depositStepError)
+              }
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0B1F3A] text-white hover:bg-[#08172c] text-sm disabled:opacity-50"
             >
               Next
@@ -757,7 +956,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={endLeaseMutation.isPending}
+              disabled={endLeaseMutation.isPending || !!depositStepError}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 text-white hover:bg-rose-700 text-sm font-medium disabled:opacity-50"
             >
               {endLeaseMutation.isPending

@@ -57,6 +57,22 @@ export async function PUT(request, { params: { id } }) {
           ? null
           : toNumber(body?.deposit_amount);
 
+    // An ended lease's deposit was settled at termination (applied, refunded,
+    // forfeited); changing the figure now would post GL against a closed
+    // lease. Other fields on an ended lease save as before.
+    if (
+      oldLease.status !== "active" &&
+      Number(depositAmount || 0) !== Number(oldLease.deposit_amount || 0)
+    ) {
+      return Response.json(
+        {
+          error: "This lease has ended; its deposit is settled.",
+          code: "deposit_lease_ended",
+        },
+        { status: 409 },
+      );
+    }
+
     // Lowering the deposit here would change leases.deposit_amount with no GL
     // entry, so deposit_amount would stop matching the deposit held on 2200.
     // Reductions go through the deposit panel (refund / apply / reverse),
@@ -134,25 +150,124 @@ export async function PUT(request, { params: { id } }) {
       }
     }
 
-    const updatedRows = await sql`
-      UPDATE leases
-      SET unit_id = ${unitId},
-          start_date = ${startDate}::date,
-          end_date = ${endDate}::date,
-          monthly_rent = ${monthlyRent},
-          currency = ${currency},
-          -- Relative, and only when raised: a deposit action committed since
-          -- oldLease was read is never overwritten.
-          deposit_amount = CASE
-            WHEN ${Number(depositAmount || 0) - Number(oldLease.deposit_amount || 0)}::numeric > 0
-              THEN COALESCE(deposit_amount, 0) + ${Number(depositAmount || 0) - Number(oldLease.deposit_amount || 0)}::numeric
-            ELSE deposit_amount
-          END
-      WHERE id = ${leaseId}
-      RETURNING *
-    `;
+    const oldDeposit = Number(oldLease.deposit_amount || 0);
+    const newDeposit = Number(depositAmount || 0);
+    const depositDiff = newDeposit - oldDeposit;
 
-    const lease = updatedRows?.[0] || null;
+    // A raise posts Dr 1130 / Cr 2200 for the difference in the same
+    // transaction as the lease update: if the GL row can't be written, the
+    // whole save fails (no deposit_amount without its GL credit).
+    let undepositedFundsId = null;
+    let tenantDepositsPayableId = null;
+    let tenantName = "Tenant";
+    if (depositDiff > 0) {
+      [undepositedFundsId, tenantDepositsPayableId] = await Promise.all([
+        getAccountIdByCode("1130"),
+        getAccountIdByCode("2200"),
+      ]);
+      if (!undepositedFundsId || !tenantDepositsPayableId) {
+        return Response.json(
+          {
+            error:
+              "Can't record the deposit increase: accounts 1130 Undeposited Funds / 2200 Tenant Deposits Payable are not set up. The lease was not saved.",
+          },
+          { status: 500 },
+        );
+      }
+      const tenantRows = await sql`
+        SELECT full_name FROM tenants WHERE id = ${oldLease.tenant_id} LIMIT 1
+      `;
+      tenantName = tenantRows?.[0]?.full_name || "Tenant";
+    }
+    const todayYmd = new Date().toISOString().slice(0, 10);
+
+    let updatedRows;
+    try {
+      const [, rows] = await sql.transaction([
+        sql(`SELECT id FROM leases WHERE id = $1 FOR UPDATE`, [leaseId]),
+        sql(
+          `WITH upd AS (
+             UPDATE leases
+             SET unit_id = $2,
+                 start_date = $3::date,
+                 end_date = $4::date,
+                 monthly_rent = $5,
+                 currency = $6::text,
+                 -- Relative, and only when raised: a deposit action committed
+                 -- since oldLease was read is never overwritten.
+                 deposit_amount = CASE
+                   WHEN $7::numeric > 0 THEN COALESCE(deposit_amount, 0) + $7::numeric
+                   ELSE deposit_amount
+                 END
+             WHERE id = $1
+               -- A raise only on a lease that is still active.
+               AND ($7::numeric <= 0 OR status = 'active')
+             RETURNING *
+           ),
+           deposit AS (
+             INSERT INTO transactions (
+               transaction_date, description, reference_number,
+               debit_account_id, credit_account_id,
+               amount, currency,
+               created_by,
+               property_id,
+               source_type, source_id
+             )
+             SELECT
+               $8::date, $9::text, 'SD-ADJ-' || u.id,
+               $10::int, $11::int,
+               $7::numeric, $6::text,
+               $12::int,
+               $13::int,
+               'security_deposit_adjustment', u.id
+             FROM upd u
+             WHERE $7::numeric > 0
+             RETURNING id
+           )
+           SELECT u.*, (SELECT COUNT(*) FROM deposit)::int AS deposits_posted
+           FROM upd u`,
+          [
+            leaseId,
+            unitId,
+            startDate,
+            endDate,
+            monthlyRent,
+            currency,
+            depositDiff,
+            todayYmd,
+            `Security deposit adjustment - ${tenantName}`,
+            undepositedFundsId,
+            tenantDepositsPayableId,
+            perm.staff.id,
+            Number(unit.property_id),
+          ],
+        ),
+      ]);
+      updatedRows = rows;
+    } catch (txError) {
+      console.error("PUT /api/leases/[id]: lease + deposit transaction failed", txError);
+      return Response.json(
+        {
+          error:
+            depositDiff > 0
+              ? "Could not save the lease and its deposit increase. Nothing was saved."
+              : "Could not save the lease. Nothing was saved.",
+        },
+        { status: 500 },
+      );
+    }
+
+    if (!updatedRows?.length) {
+      // Only possible on a raise: the lease ended after it was read.
+      return Response.json(
+        {
+          error: "This lease has ended; its deposit is settled.",
+          code: "deposit_lease_ended",
+        },
+        { status: 409 },
+      );
+    }
+    const { deposits_posted: _posted, ...lease } = updatedRows[0];
 
     // Sync rent back to unit
     await sql`
@@ -165,50 +280,6 @@ export async function PUT(request, { params: { id } }) {
     if (Number(unitId) !== Number(oldLease.unit_id)) {
       await sql`UPDATE units SET status = 'vacant' WHERE id = ${oldLease.unit_id}`;
       await sql`UPDATE units SET status = 'occupied' WHERE id = ${unitId}`;
-    }
-
-    // NEW: Post security deposit difference accounting transaction if deposit_amount changed
-    const oldDeposit = Number(oldLease.deposit_amount || 0);
-    const newDeposit = Number(depositAmount || 0);
-    const depositDiff = newDeposit - oldDeposit;
-
-    if (depositDiff > 0) {
-      try {
-        const undepositedFundsId = await getAccountIdByCode("1130");
-        const tenantDepositsPayableId = await getAccountIdByCode("2200");
-
-        if (undepositedFundsId && tenantDepositsPayableId) {
-          // Get tenant name
-          const tenantRows = await sql`
-            SELECT full_name FROM tenants WHERE id = ${oldLease.tenant_id} LIMIT 1
-          `;
-          const tenantName = tenantRows?.[0]?.full_name || "Tenant";
-          const depositDescription = `Security deposit adjustment - ${tenantName}`;
-          const todayYmd = new Date().toISOString().slice(0, 10);
-
-          await sql`
-            INSERT INTO transactions (
-              transaction_date, description, reference_number,
-              debit_account_id, credit_account_id,
-              amount, currency,
-              created_by,
-              source_type, source_id
-            )
-            VALUES (
-              ${todayYmd}::date, ${depositDescription}, ${`SD-ADJ-${leaseId}`},
-              ${undepositedFundsId}, ${tenantDepositsPayableId},
-              ${depositDiff}, ${currency},
-              ${perm.staff.id},
-              'security_deposit_adjustment', ${leaseId}
-            )
-          `;
-        }
-      } catch (depositError) {
-        console.error(
-          "Failed to post security deposit adjustment transaction; continuing",
-          depositError,
-        );
-      }
     }
 
     // Keep current and future rent invoices in sync (unit/property, amount).

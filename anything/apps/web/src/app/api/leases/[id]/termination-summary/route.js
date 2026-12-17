@@ -4,6 +4,8 @@ import {
   getLeaseDepositBalance,
   getPropertyPrepaymentBalance,
 } from "@/app/api/utils/accounting";
+import { loadDepositEligibleInvoices } from "@/app/api/utils/leases/depositApplication";
+import { proposeDepositApplications } from "@/utils/depositAllocation";
 
 function toNumber(v) {
   const n = Number(v);
@@ -103,6 +105,18 @@ export async function GET(request, { params: { id } }) {
       }),
     ]);
 
+    // Deposit pays this lease's unpaid rent first (oldest first, each capped
+    // at its outstanding, total capped at the deposit held). end-lease
+    // re-validates against the same invoice set.
+    const depositInvoices =
+      depositBalance > 0
+        ? await loadDepositEligibleInvoices(leaseId, termYM)
+        : [];
+    const proposedApplications = proposeDepositApplications(
+      depositBalance,
+      depositInvoices,
+    );
+
     // Income accounts (for deduction dropdown)
     const incomeAccounts = await sql`
       SELECT id, account_code, account_name
@@ -172,6 +186,21 @@ export async function GET(request, { params: { id } }) {
       deposit: {
         balance: depositBalance,
         has_deposit: depositBalance > 0,
+        // Unpaid invoices of this lease up to the termination month.
+        open_invoices: depositInvoices.map((i) => ({
+          id: i.id,
+          invoice_month: i.invoice_month,
+          invoice_year: i.invoice_year,
+          invoice_date: i.invoice_date,
+          description: i.description,
+          amount: i.amount,
+          outstanding: i.outstanding,
+        })),
+        proposed_applications: proposedApplications,
+        proposed_applied_total: proposedApplications.reduce(
+          (s, a) => s + a.amount,
+          0,
+        ),
       },
       prepayment: {
         balance: prepaymentBalance,

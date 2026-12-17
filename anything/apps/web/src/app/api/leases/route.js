@@ -79,62 +79,104 @@ export async function POST(request) {
       );
     }
 
-    const inserted = await sql`
-      INSERT INTO leases (
-        unit_id, tenant_id, start_date, end_date, monthly_rent, currency,
-        deposit_amount, deposit_paid, billing_day, auto_renew, status, created_by
-      )
-      VALUES (
-        ${unitId}, ${tenantId}, ${startDate}::date, ${endDate}::date, ${monthlyRent}, ${currency},
-        ${depositAmount}, 0, ${billingDay}, ${autoRenew}, 'active', ${perm.staff.id}
-      )
-      RETURNING *
-    `;
-
-    const lease = inserted?.[0] || null;
-
-    // Update unit status
-    await sql`UPDATE units SET status = 'occupied' WHERE id = ${unitId}`;
-
-    // NEW: Post security deposit accounting transaction if deposit_amount > 0
-    if (depositAmount && depositAmount > 0) {
-      try {
-        const undepositedFundsId = await getAccountIdByCode("1130");
-        const tenantDepositsPayableId = await getAccountIdByCode("2200");
-
-        if (undepositedFundsId && tenantDepositsPayableId) {
-          // Get tenant name
-          const tenantRows = await sql`
-            SELECT full_name FROM tenants WHERE id = ${tenantId} LIMIT 1
-          `;
-          const tenantName = tenantRows?.[0]?.full_name || "Tenant";
-          const depositDescription = `Security deposit - ${tenantName}`;
-          const todayYmd = new Date().toISOString().slice(0, 10);
-
-          await sql`
-            INSERT INTO transactions (
-              transaction_date, description, reference_number,
-              debit_account_id, credit_account_id,
-              amount, currency,
-              created_by,
-              source_type, source_id
-            )
-            VALUES (
-              ${todayYmd}::date, ${depositDescription}, ${`SD-${lease?.id}`},
-              ${undepositedFundsId}, ${tenantDepositsPayableId},
-              ${depositAmount}, ${currency},
-              ${perm.staff.id},
-              'security_deposit', ${lease?.id}
-            )
-          `;
-        }
-      } catch (depositError) {
-        console.error(
-          "Failed to post security deposit transaction; continuing",
-          depositError,
+    // The deposit GL row is written in the same transaction as the lease: if
+    // it cannot be posted, nothing is saved (no lease whose deposit_amount
+    // has no matching 2200 credit).
+    const postDeposit = !!depositAmount && depositAmount > 0;
+    let undepositedFundsId = null;
+    let tenantDepositsPayableId = null;
+    let tenantName = "Tenant";
+    if (postDeposit) {
+      [undepositedFundsId, tenantDepositsPayableId] = await Promise.all([
+        getAccountIdByCode("1130"),
+        getAccountIdByCode("2200"),
+      ]);
+      if (!undepositedFundsId || !tenantDepositsPayableId) {
+        return Response.json(
+          {
+            error:
+              "Can't record the security deposit: accounts 1130 Undeposited Funds / 2200 Tenant Deposits Payable are not set up. The lease was not saved.",
+          },
+          { status: 500 },
         );
-        // Non-critical: don't fail the whole lease creation
       }
+      const tenantRows = await sql`
+        SELECT full_name FROM tenants WHERE id = ${tenantId} LIMIT 1
+      `;
+      tenantName = tenantRows?.[0]?.full_name || "Tenant";
+    }
+    const todayYmd = new Date().toISOString().slice(0, 10);
+
+    let lease = null;
+    try {
+      const [created] = await sql.transaction([
+        sql(
+          `WITH new_lease AS (
+             INSERT INTO leases (
+               unit_id, tenant_id, start_date, end_date, monthly_rent, currency,
+               deposit_amount, deposit_paid, billing_day, auto_renew, status, created_by
+             )
+             VALUES ($1, $2, $3::date, $4::date, $5, $6, $7, 0, $8, $9, 'active', $10)
+             RETURNING *
+           ),
+           deposit AS (
+             INSERT INTO transactions (
+               transaction_date, description, reference_number,
+               debit_account_id, credit_account_id,
+               amount, currency,
+               created_by,
+               property_id,
+               source_type, source_id
+             )
+             SELECT
+               $11::date, $12::text, 'SD-' || l.id,
+               $13::int, $14::int,
+               l.deposit_amount, l.currency,
+               $10::int,
+               u.property_id,
+               'security_deposit', l.id
+             FROM new_lease l
+             LEFT JOIN units u ON u.id = l.unit_id
+             WHERE $15::boolean AND COALESCE(l.deposit_amount, 0) > 0
+             RETURNING id
+           )
+           SELECT l.*, (SELECT COUNT(*) FROM deposit)::int AS deposits_posted
+           FROM new_lease l`,
+          [
+            unitId,
+            tenantId,
+            startDate,
+            endDate,
+            monthlyRent,
+            currency,
+            depositAmount,
+            billingDay,
+            autoRenew,
+            perm.staff.id,
+            todayYmd,
+            `Security deposit - ${tenantName}`,
+            undepositedFundsId,
+            tenantDepositsPayableId,
+            postDeposit,
+          ],
+        ),
+        sql(`UPDATE units SET status = 'occupied' WHERE id = $1`, [unitId]),
+      ]);
+      const row = created?.[0] || null;
+      if (row) {
+        const { deposits_posted: _posted, ...leaseRow } = row;
+        lease = leaseRow;
+      }
+    } catch (txError) {
+      console.error("POST /api/leases: lease + deposit transaction failed", txError);
+      return Response.json(
+        {
+          error: postDeposit
+            ? "Could not save the lease and its security deposit. Nothing was saved."
+            : "Could not save the lease. Nothing was saved.",
+        },
+        { status: 500 },
+      );
     }
 
     // Ensure invoices exist for this lease (creates current month invoice + any missing)

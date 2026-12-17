@@ -7,6 +7,7 @@ import {
   DoorOpen,
   MoreVertical,
   Eye,
+  Shield,
 } from "lucide-react";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { TenantForm } from "./TenantForm";
@@ -45,6 +46,8 @@ export function TenantDetails({
   onArchive,
   onReactivate,
   onEndLease,
+  canOpenDeposit = false,
+  onOpenDeposit,
   onOpenLease,
   onDelete,
   isArchiving,
@@ -203,6 +206,22 @@ export function TenantDetails({
                     >
                       <DoorOpen className="w-4 h-4" />
                       {openLeaseLabel}
+                    </button>
+                  ) : null}
+
+                  {/* Deposit actions post immediately, so they live here,
+                      never on the Edit screen next to the lease form's Save. */}
+                  {canOpenDeposit && onOpenDeposit ? (
+                    <button
+                      onClick={() => {
+                        onOpenDeposit();
+                        setShowMoreMenu(false);
+                      }}
+                      disabled={isDeleting || isArchived}
+                      className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-slate-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Shield className="w-4 h-4" />
+                      Security deposit…
                     </button>
                   ) : null}
 

@@ -6,6 +6,7 @@ import {
 } from "@/app/api/utils/accounting";
 import {
   DEPOSIT_RECEIPT_SOURCE_TYPES,
+  isPanelRefundReference,
   toNumber,
 } from "@/app/api/utils/leases/deposit";
 
@@ -14,7 +15,8 @@ import {
  * Security deposit panel data. Everyone with the tenants permission gets the
  * held figure (GL, getLeaseDepositBalance). Admins also get what the three
  * actions need: receipt rows (for Reverse), open invoices of this lease (for
- * Apply) and cash/bank accounts (for Refund).
+ * Apply), cash/bank accounts (for Refund) and refunds (for Undo; only a
+ * refund made from the panel can be undone, never the termination refund).
  */
 export async function GET(request, { params: { id } }) {
   const { session, staff, permissions } = await getStaffContext(request);
@@ -61,7 +63,7 @@ export async function GET(request, { params: { id } }) {
 
     const depositAcctId = await getAccountIdByCode("2200");
 
-    const [receiptRows, invoiceRows, accountRows] = await Promise.all([
+    const [receiptRows, invoiceRows, accountRows, refundRows] = await Promise.all([
       depositAcctId
         ? sql(
             `SELECT id, transaction_date, amount, reference_number, description,
@@ -106,6 +108,18 @@ export async function GET(request, { params: { id } }) {
           AND COALESCE(manual_posting_locked, false) = false
         ORDER BY account_code ASC
       `,
+      depositAcctId
+        ? sql(
+            `SELECT id, transaction_date, amount, reference_number, description
+             FROM transactions
+             WHERE source_id = $1::int
+               AND source_type = 'security_deposit_refund'
+               AND debit_account_id = $2::int
+               AND COALESCE(is_deleted, false) = false
+             ORDER BY transaction_date ASC, id ASC`,
+            [leaseId, depositAcctId],
+          )
+        : Promise.resolve([]),
     ]);
 
     payload.receipts = (receiptRows || []).map((r) => ({
@@ -131,6 +145,17 @@ export async function GET(request, { params: { id } }) {
         outstanding: amount - paid,
       };
     });
+
+    payload.refunds = (refundRows || []).map((r) => ({
+      id: Number(r.id),
+      transaction_date: r.transaction_date,
+      amount: Number(r.amount || 0),
+      reference_number: r.reference_number || null,
+      description: r.description || null,
+      can_undo:
+        lease.status === "active" &&
+        isPanelRefundReference(r.reference_number, leaseId),
+    }));
 
     payload.cash_accounts = (accountRows || []).map((a) => ({
       id: Number(a.id),

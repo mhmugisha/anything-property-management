@@ -8,7 +8,9 @@ import {
   normalizeNumberInput,
 } from "@/utils/formatNumberInput";
 import {
+  DEPOSIT_ENDED_MESSAGE,
   DEPOSIT_REDUCTION_MESSAGE,
+  isDepositLocked,
   isDepositReduction,
 } from "@/utils/tenantConstants";
 
@@ -170,8 +172,12 @@ export function LeaseForm({
         <MoneyInput
           value={leaseForm.deposit_amount}
           onChange={(val) => onChange({ ...leaseForm, deposit_amount: val })}
+          disabled={isDepositLocked(leaseForm)}
+          className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white outline-none disabled:bg-gray-50 disabled:text-slate-500"
         />
-        {isDepositReduction(leaseForm) ? (
+        {isDepositLocked(leaseForm) ? (
+          <p className="text-xs text-slate-500">{DEPOSIT_ENDED_MESSAGE}</p>
+        ) : isDepositReduction(leaseForm) ? (
           <p className="text-xs text-rose-600" role="alert">
             {DEPOSIT_REDUCTION_MESSAGE}
           </p>

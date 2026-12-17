@@ -8,6 +8,15 @@ import {
   getPropertyPrepaymentBalance,
 } from "@/app/api/utils/accounting";
 import { ensureInvoiceAccrualLedgerEntries } from "@/app/api/utils/invoices/invoiceAccrualLedger";
+import { resolveAccountIntent } from "@/app/api/utils/cil/bindings";
+import { depositBalanceSql } from "@/app/api/utils/leases/depositBalanceSql";
+import {
+  depositApplicationStatement,
+  guardSql,
+  isDepositGuardError,
+  loadDepositEligibleInvoices,
+} from "@/app/api/utils/leases/depositApplication";
+import { checkDepositApplications } from "@/utils/depositAllocation";
 
 function toNumber(v) {
   if (v === null || v === undefined || v === "") return null;
@@ -188,8 +197,16 @@ export async function POST(request, { params: { id } }) {
       !!retainedEarningsAcctId;
 
     // ── Deposit (server-computed, same helper as the preview) ──────────────
+    // Order (Mark's ruling): the deposit pays this lease's unpaid rent first,
+    // so the landlord's share stays owed to him; the deduction (damage,
+    // cleaning, …) and the refund come out of what is left.
+    const rawApplications = body?.deposit_applications;
+    const hasApplicationRequest =
+      Array.isArray(rawApplications) && rawApplications.length > 0;
+    const depositInvolved = Boolean(depositSettlement || hasApplicationRequest);
+
     const depositBalance =
-      depositSettlement && depositPayableAcctId
+      depositInvolved && depositPayableAcctId
         ? await getLeaseDepositBalance(leaseId)
         : 0;
 
@@ -201,18 +218,49 @@ export async function POST(request, { params: { id } }) {
       );
     }
     const deductionAmount = rawDeduction || 0;
-    if (deductionAmount > depositBalance) {
-      return Response.json(
-        {
-          error: `Deposit deduction (${deductionAmount}) exceeds the deposit held for this lease (${depositBalance})`,
-        },
-        { status: 400 },
-      );
+
+    // Applications to unpaid rent: re-validated against this lease's
+    // invoices up to the termination month (never trust client amounts).
+    let eligibleInvoices = [];
+    if (hasApplicationRequest) {
+      if (!depositPayableAcctId) {
+        return Response.json(
+          { error: "Tenant Deposits Payable (2200) account is not set up" },
+          { status: 500 },
+        );
+      }
+      eligibleInvoices = await loadDepositEligibleInvoices(leaseId, termYM);
+    }
+    const eligibleById = new Map(eligibleInvoices.map((i) => [i.id, i]));
+    const appCheck = checkDepositApplications({
+      requested: hasApplicationRequest ? rawApplications : [],
+      eligible: new Map(eligibleInvoices.map((i) => [i.id, i.outstanding])),
+      held: depositBalance,
+      deduction: deductionAmount,
+    });
+    if (!appCheck.ok) {
+      return Response.json({ error: appCheck.error }, { status: 400 });
+    }
+    const depositApplications = appCheck.applications;
+    const appliedTotal = appCheck.total;
+
+    let receivableAcctId = null;
+    if (depositApplications.length > 0) {
+      const recvRes = await resolveAccountIntent("tenant_receivable");
+      receivableAcctId = recvRes.ok ? Number(recvRes.accountId) : null;
+      if (!receivableAcctId) {
+        return Response.json(
+          { error: "Tenant Receivable (1210) account is not set up" },
+          { status: 500 },
+        );
+      }
     }
 
-    // The refund is whatever the deduction leaves — derived here, not taken
-    // from the client.
-    const netRefund = depositSettlement ? depositBalance - deductionAmount : 0;
+    // The refund is whatever rent and the deduction leave — derived here, not
+    // taken from the client.
+    const netRefund = depositSettlement
+      ? depositBalance - appliedTotal - deductionAmount
+      : 0;
     const clientNetRefund = toNumber(depositSettlement?.net_refund);
     if (
       clientNetRefund !== null &&
@@ -279,10 +327,64 @@ export async function POST(request, { params: { id } }) {
     }
 
     // ── One atomic transaction: lock, guarded writes, flip lease last ──────
+    const applyInvoiceIds = depositApplications.map((a) => a.invoice_id);
     const ops = [
-      // Lock the lease so concurrent submits serialise.
+      // Lock the lease so concurrent submits and deposit actions serialise.
       sql(`SELECT id FROM leases WHERE id = $1 FOR UPDATE`, [leaseId]),
+    ];
 
+    if (applyInvoiceIds.length > 0) {
+      ops.push(
+        sql(`SELECT id FROM invoices WHERE id = ANY($1::int[]) FOR UPDATE`, [
+          applyInvoiceIds,
+        ]),
+      );
+    }
+
+    // Re-check the deposit inside the transaction, after the lock: the lease
+    // is still active and the deposit held is exactly what every amount
+    // below was computed from. Otherwise this raises and nothing is written.
+    if (depositInvolved && depositPayableAcctId) {
+      ops.push(
+        sql(
+          guardSql(
+            `EXISTS (SELECT 1 FROM leases WHERE id = $1::int AND status = 'active')
+             AND ${depositBalanceSql("$2::int", "$1::int")} = $3::numeric`,
+            "end_lease_deposit",
+            "$1::int",
+          ),
+          [leaseId, depositPayableAcctId, depositBalance],
+        ),
+      );
+    }
+
+    // 1: deposit pays unpaid rent first. Same statement as
+    // /deposit/apply (payment + allocation + paid_amount/status + GL
+    // Dr 2200 / Cr 1210), strict: any failed guard aborts the transaction.
+    // No arrears-recovery fee.
+    for (const app of depositApplications) {
+      const inv = eligibleById.get(app.invoice_id);
+      ops.push(
+        depositApplicationStatement({
+          leaseId,
+          invoiceId: app.invoice_id,
+          amount: app.amount,
+          depositAcctId: depositPayableAcctId,
+          receivableAcctId,
+          propertyId: inv?.property_id || leasePropertyId,
+          landlordId: inv?.landlord_id ?? null,
+          date: depositTxnDate,
+          staffId: perm.staff.id,
+          paymentDescription: inv?.description || "Paid from security deposit",
+          glDescription: `Security deposit applied at termination - ${tenantName} - ${inv?.description || `Invoice #${app.invoice_id}`}`,
+          strict: true,
+        }),
+      );
+    }
+    const applicationResultIndex = ops.length - depositApplications.length;
+
+    // 2-3: unit, invoice void/write-off of whatever is still unpaid, flags.
+    ops.push(
       // Mark unit vacant
       lease.unit_id
         ? sql(
@@ -342,9 +444,9 @@ export async function POST(request, { params: { id } }) {
            AND ${LEASE_ACTIVE(2)}`,
         [perm.staff.id, leaseId],
       ),
-    ];
+    );
 
-    // 4: deposit refund GL entry
+    // 4: deposit refund GL entry (what is left after rent and the deduction)
     if (postDepositRefund) {
       ops.push(
         sql(
@@ -352,19 +454,21 @@ export async function POST(request, { params: { id } }) {
              transaction_date, description, reference_number,
              debit_account_id, credit_account_id,
              amount, currency, created_by,
+             property_id,
              source_type, source_id, approval_status
            )
-           SELECT $1::date, $2, $3, $4, $5, $6, 'UGX', $7, 'security_deposit_refund', $8, 'approved'
+           SELECT $1::date, $2, $3, $4, $5, $6, 'UGX', $7, $9::int, 'security_deposit_refund', $8, 'approved'
            WHERE ${LEASE_ACTIVE(8)}`,
           [
             depositTxnDate,
-            `Security deposit refund - ${tenantName}`,
+            `Security deposit refund - ${tenantName} (SD-REFUND-${leaseId})`,
             `SD-REFUND-${leaseId}`,
             depositPayableAcctId,
             refundAccountId,
             netRefund,
             perm.staff.id,
             leaseId,
+            leasePropertyId,
           ],
         ),
       );
@@ -378,19 +482,21 @@ export async function POST(request, { params: { id } }) {
              transaction_date, description, reference_number,
              debit_account_id, credit_account_id,
              amount, currency, created_by,
+             property_id,
              source_type, source_id, approval_status
            )
-           SELECT $1::date, $2, $3, $4, $5, $6, 'UGX', $7, 'security_deposit_forfeiture', $8, 'approved'
+           SELECT $1::date, $2, $3, $4, $5, $6, 'UGX', $7, $9::int, 'security_deposit_forfeiture', $8, 'approved'
            WHERE ${LEASE_ACTIVE(8)}`,
           [
             depositTxnDate,
-            `${deductionDescription} - ${tenantName}`,
+            `${deductionDescription} - ${tenantName} (SD-FORFEIT-${leaseId})`,
             `SD-FORFEIT-${leaseId}`,
             depositPayableAcctId,
             deductionIncomeAccountId,
             deductionAmount,
             perm.staff.id,
             leaseId,
+            leasePropertyId,
           ],
         ),
       );
@@ -461,8 +567,35 @@ export async function POST(request, { params: { id } }) {
       ),
     );
 
-    const results = await sql.transaction(ops);
+    let results;
+    try {
+      results = await sql.transaction(ops);
+    } catch (txError) {
+      if (!isDepositGuardError(txError)) throw txError;
+      // A guard raised, so the whole transaction rolled back.
+      const statusRows = await sql`SELECT status FROM leases WHERE id = ${leaseId} LIMIT 1`;
+      if (statusRows?.[0]?.status !== "active") {
+        return Response.json({ error: "Lease already ended" }, { status: 409 });
+      }
+      return Response.json(
+        {
+          error:
+            "The deposit or this lease's invoices changed while you were working. Reload and try again.",
+        },
+        { status: 409 },
+      );
+    }
     const endedRows = results[results.length - 1];
+    const appliedRows = depositApplications.map((app, i) => {
+      const row = results[applicationResultIndex + i]?.[0] || {};
+      return {
+        invoice_id: app.invoice_id,
+        amount: app.amount,
+        payment_id: row.payment ? Number(row.payment.id) : null,
+        transaction_id: row.transaction_id ? Number(row.transaction_id) : null,
+        reference_number: row.payment?.reference_number || null,
+      };
+    });
     if (!endedRows?.length) {
       return Response.json({ error: "Lease already ended" }, { status: 409 });
     }
@@ -508,14 +641,22 @@ export async function POST(request, { params: { id } }) {
       entityType: "lease",
       entityId: leaseId,
       oldValues: lease,
-      newValues: { status: "ended", end_date: terminationDate },
+      newValues: {
+        status: "ended",
+        end_date: terminationDate,
+        deposit_held: depositBalance,
+        deposit_applications: appliedRows,
+        deposit_applied_total: appliedTotal,
+        deposit_deduction: deductionAmount,
+        deposit_refund: netRefund,
+      },
       ipAddress: perm.ipAddress,
     });
 
     const depositSettled = Boolean(
       depositPayableAcctId &&
-      depositSettlement &&
-      (netRefund > 0 || deductionAmount > 0),
+      (appliedTotal > 0 ||
+        (depositSettlement && (netRefund > 0 || deductionAmount > 0))),
     );
     const prepaymentHandled = Boolean(postPrepayRefund || postPrepayWriteoff);
 
@@ -527,6 +668,8 @@ export async function POST(request, { params: { id } }) {
       invoices_kept: explicitKeepIds,
       deposit_settled: depositSettled,
       deposit_refund_amount: netRefund,
+      deposit_applied_total: appliedTotal,
+      deposit_applications: appliedRows,
       prepayment_handled: prepaymentHandled,
       prepayment_action: prepaymentHandling?.action || null,
       ...(accrualResyncWarning

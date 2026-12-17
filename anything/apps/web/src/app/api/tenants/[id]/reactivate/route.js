@@ -92,7 +92,10 @@ export async function POST(request, { params: { id } }) {
               ${endDateStr}::date,
               ${lastLease.monthly_rent},
               ${lastLease.currency || "UGX"},
-              ${lastLease.deposit_amount},
+              -- A new lease starts with no deposit: the old one was settled at
+              -- termination. A deposit taken again is entered by raising it on the
+              -- lease form, which posts it to the GL.
+              0,
               0,
               ${Number(lastLease.billing_day || 1)},
               false,

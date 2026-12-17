@@ -1,6 +1,8 @@
 import sql from "@/app/api/utils/sql";
 import { requirePermission } from "@/app/api/utils/staff";
 import { leaseLiveSql } from "@/app/api/utils/leases/leasePeriod";
+import { getAccountIdByCode } from "@/app/api/utils/accounting";
+import { depositBalanceSql } from "@/app/api/utils/leases/depositBalanceSql";
 
 export async function GET(request) {
   const perm = await requirePermission(request, "properties");
@@ -39,6 +41,10 @@ export async function GET(request) {
     if (!property) {
       return Response.json({ error: "Property not found" }, { status: 404 });
     }
+
+    // Deposit held per lease = GL balance on 2200 (same expression as
+    // getLeaseDepositBalance), computed inside this one query.
+    const depositAcctId = (await getAccountIdByCode("2200")) || null;
 
     // Fetch all units for this property, with the lease that was live on the
     // as-of date (including one terminated later), and
@@ -88,7 +94,10 @@ export async function GET(request) {
         al.end_date AS lease_end,
         al.monthly_rent AS lease_rent,
         al.deposit_amount,
-        al.deposit_paid,
+        CASE
+          WHEN al.lease_id IS NULL OR $3::int IS NULL THEN 0
+          ELSE ${depositBalanceSql("$3::int", "al.lease_id")}
+        END AS deposit_held,
         COALESCE(ub.outstanding_balance, 0) AS balance
       FROM units u
       LEFT JOIN active_leases al ON al.unit_id = u.id
@@ -97,7 +106,7 @@ export async function GET(request) {
       ORDER BY 
         (CASE WHEN u.unit_number ~ '^\\d+$' THEN u.unit_number::integer ELSE 999999 END),
         u.unit_number`,
-      [pid, asOfDate],
+      [pid, asOfDate, depositAcctId],
     );
 
     // Build rows
@@ -114,7 +123,7 @@ export async function GET(request) {
         lease_start: hasLease ? r.lease_start : null,
         lease_end: hasLease ? r.lease_end : null,
         monthly_rent: Number(r.lease_rent || r.monthly_rent_ugx || 0),
-        deposit_held: hasLease ? Number(r.deposit_paid || 0) : null,
+        deposit_held: hasLease ? Number(r.deposit_held || 0) : null,
         balance: hasLease ? balance : null,
         status: status,
       };

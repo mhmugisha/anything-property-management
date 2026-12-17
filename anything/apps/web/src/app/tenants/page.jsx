@@ -31,13 +31,14 @@ import {
 import { TenantDetails } from "@/components/Tenants/TenantDetails";
 import { TenantReadOnlyView } from "@/components/Tenants/TenantReadOnlyView";
 import TerminationModal from "@/components/Tenants/TerminationModal";
-import LeaseDepositPanel from "@/components/Tenants/LeaseDepositPanel";
+import { LeaseDepositDialog } from "@/components/Tenants/LeaseDepositPanel";
 import { useLeaseOptions } from "@/hooks/useLeaseOptions";
 import { useTenantFormHandlers } from "@/hooks/useTenantFormHandlers";
 import {
   INITIAL_TENANT,
   INITIAL_LEASE,
   isDepositReduction,
+  REOPEN_DEPOSIT_NOTE,
 } from "@/utils/tenantConstants";
 import { fetchJson } from "@/utils/api";
 
@@ -118,6 +119,7 @@ export default function TenantsPage() {
   });
 
   const [showTerminationModal, setShowTerminationModal] = useState(false);
+  const [showDepositDialog, setShowDepositDialog] = useState(false);
 
   /* ========== GLOBAL SEARCH ========== */
   const [globalSearch, setGlobalSearch] = useState("");
@@ -566,7 +568,7 @@ export default function TenantsPage() {
     openConfirm({
       title: "Are you sure?",
       message:
-        "Activate this tenant? Billing will resume from the first day of next month.",
+        `Activate this tenant? Billing will resume from the first day of next month. ${REOPEN_DEPOSIT_NOTE}`,
       confirmLabel: "Yes",
       action: () => {
         reactivateTenantMutation.mutate(selectedTenantId, {
@@ -600,7 +602,7 @@ export default function TenantsPage() {
     openConfirm({
       title: "Are you sure?",
       message:
-        "Open a new lease for this tenant starting from the first day of next month?",
+        `Open a new lease for this tenant starting from the first day of next month? ${REOPEN_DEPOSIT_NOTE}`,
       confirmLabel: "Yes",
       action: () => {
         openLeaseMutation.mutate(selectedTenantId, {
@@ -923,6 +925,8 @@ export default function TenantsPage() {
               onArchive={onArchiveTenant}
               onReactivate={onActivateTenant}
               onEndLease={onEndLease}
+              canOpenDeposit={activeLeases.length > 0}
+              onOpenDeposit={() => setShowDepositDialog(true)}
               onOpenLease={onOpenLease}
               onDelete={onDeleteTenant}
               isArchiving={archiveTenantMutation.isPending}
@@ -940,20 +944,6 @@ export default function TenantsPage() {
               <TenantReadOnlyView selectedTenant={selectedTenant} />
             ) : null}
 
-            {!isCreating && !isEditing && selectedTenant
-              ? activeLeases.map((l) => (
-                  <LeaseDepositPanel
-                    key={l.id}
-                    leaseId={l.id}
-                    label={
-                      activeLeases.length > 1
-                        ? `${l.property_name || "Property"} • Unit ${l.unit_number || "?"}`
-                        : null
-                    }
-                  />
-                ))
-              : null}
-
             {!isCreating && !isEditing && !selectedTenant ? (
               <div className="bg-white rounded-2xl p-10 shadow-sm border border-dashed border-gray-200 text-center text-slate-500">
                 {selectedPropertyId
@@ -964,6 +954,14 @@ export default function TenantsPage() {
           </div>
         </div>
       </main>
+
+      {showDepositDialog && selectedTenant && (
+        <LeaseDepositDialog
+          leases={activeLeases}
+          tenantName={selectedTenant.full_name}
+          onClose={() => setShowDepositDialog(false)}
+        />
+      )}
 
       {showTerminationModal && activeLease && selectedTenant && (
         <TerminationModal

@@ -36,7 +36,9 @@ export function leaseDepositQueryKey(leaseId) {
   return ["leases", Number(leaseId), "deposit"];
 }
 
-function useLeaseDeposit(leaseId) {
+// GL deposit held (and, for admins, the action data) for one lease. Shared
+// with the tenant details page, which shows the same "Deposit held" figure.
+export function useLeaseDeposit(leaseId) {
   return useQuery({
     queryKey: leaseDepositQueryKey(leaseId),
     queryFn: () => fetchJson(`/api/leases/${leaseId}/deposit`),
@@ -340,7 +342,74 @@ function ApplyModal({ leaseId, held, invoices, subtitle, onClose, onDone }) {
 
 /* ------------------------------- Reverse ------------------------------- */
 
-function ReverseModal({ leaseId, held, receipts, subtitle, onClose, onDone }) {
+// One refund made from the panel. Undo puts the amount back on the deposit.
+function RefundUndoRow({ leaseId, refund, onDone, onError, busy, setBusy }) {
+  const [confirming, setConfirming] = useState(false);
+  const mutation = useDepositAction(leaseId, `refund/${refund.id}/undo`);
+
+  const undo = () => {
+    onError(null);
+    setBusy(true);
+    mutation.mutate(
+      {},
+      {
+        onSuccess: () =>
+          onDone(`Undid the refund of ${formatCurrencyUGX(refund.amount)}. It is back on the deposit.`),
+        onError: (e) => onError(e?.message || "Could not undo the refund."),
+        onSettled: () => setBusy(false),
+      },
+    );
+  };
+
+  return (
+    <div className="rounded-xl border border-gray-200 p-3 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <span className="font-medium text-slate-800">{formatCurrencyUGX(refund.amount)}</span>
+        <span className="text-xs text-slate-500">{formatDate(refund.transaction_date)}</span>
+      </div>
+      <div className="text-xs text-slate-500 truncate">{refund.reference_number || "—"}</div>
+      {refund.can_undo ? (
+        confirming ? (
+          <div className="mt-2 flex flex-col sm:flex-row gap-2">
+            <button
+              type="button"
+              className={dangerBtn}
+              disabled={busy}
+              onClick={undo}
+            >
+              {mutation.isPending ? "Undoing…" : `Confirm undo ${formatCurrencyUGX(refund.amount)}`}
+            </button>
+            <button
+              type="button"
+              className={cancelBtn}
+              disabled={busy}
+              onClick={() => setConfirming(false)}
+            >
+              Keep refund
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 hover:bg-gray-50 text-xs text-slate-700 disabled:opacity-50"
+            disabled={busy}
+            onClick={() => setConfirming(true)}
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            Undo
+          </button>
+        )
+      ) : (
+        <span className="inline-block mt-1 text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-slate-500">
+          termination refund — can&apos;t be undone here
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ReverseModal({ leaseId, held, receipts, refunds = [], subtitle, onClose, onDone }) {
+  const [undoBusy, setUndoBusy] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState(null);
@@ -366,16 +435,21 @@ function ReverseModal({ leaseId, held, receipts, subtitle, onClose, onDone }) {
     <ModalShell
       title="Reverse deposit entry"
       subtitle={subtitle}
-      onClose={mutation.isPending ? () => {} : onClose}
+      onClose={mutation.isPending || undoBusy ? () => {} : onClose}
       footer={
         <>
-          <button type="button" onClick={onClose} disabled={mutation.isPending} className={cancelBtn}>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={mutation.isPending || undoBusy}
+            className={cancelBtn}
+          >
             Cancel
           </button>
           <button
             type="button"
             onClick={submit}
-            disabled={mutation.isPending || !selected || !confirmed}
+            disabled={mutation.isPending || undoBusy || !selected || !confirmed}
             className={dangerBtn}
           >
             {mutation.isPending
@@ -390,6 +464,9 @@ function ReverseModal({ leaseId, held, receipts, subtitle, onClose, onDone }) {
       <p className="text-sm text-slate-600">
         Use this only for a deposit recorded in error. The entry is removed from
         the ledger and the lease deposit goes down by its amount.
+      </p>
+      <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+        Deposits received
       </p>
       {receipts.length === 0 ? (
         <p className="text-sm text-slate-500">No deposit entries on this lease.</p>
@@ -461,6 +538,28 @@ function ReverseModal({ leaseId, held, receipts, subtitle, onClose, onDone }) {
           </span>
         </label>
       ) : null}
+      {refunds.length > 0 ? (
+        <div className="space-y-2 pt-2">
+          <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">
+            Refunds
+          </p>
+          <p className="text-xs text-slate-500">
+            Undo a refund recorded by mistake: the entry is removed from the
+            ledger and its amount goes back on the deposit.
+          </p>
+          {refunds.map((r) => (
+            <RefundUndoRow
+              key={r.id}
+              leaseId={leaseId}
+              refund={r}
+              onDone={onDone}
+              onError={setError}
+              busy={undoBusy || mutation.isPending}
+              setBusy={setUndoBusy}
+            />
+          ))}
+        </div>
+      ) : null}
       <ErrorBox message={error} />
     </ModalShell>
   );
@@ -477,6 +576,7 @@ export default function LeaseDepositPanel({ leaseId, label = null }) {
   const held = Number(data?.held || 0);
   const canAct = data?.is_admin === true && data?.status === "active";
   const receipts = data?.receipts || [];
+  const refunds = data?.refunds || [];
   const invoices = data?.open_invoices || [];
   const accounts = data?.cash_accounts || [];
   const subtitle = label || `Lease #${leaseId}`;
@@ -544,7 +644,7 @@ export default function LeaseDepositPanel({ leaseId, label = null }) {
               <button
                 type="button"
                 className={actionBtn}
-                disabled={receipts.length === 0}
+                disabled={receipts.length === 0 && refunds.length === 0}
                 onClick={() => {
                   setNotice(null);
                   setOpen("reverse");
@@ -589,11 +689,73 @@ export default function LeaseDepositPanel({ leaseId, label = null }) {
           leaseId={leaseId}
           held={held}
           receipts={receipts}
+          refunds={refunds}
           subtitle={subtitle}
           onClose={() => setOpen(null)}
           onDone={onDone}
         />
       ) : null}
+    </div>
+  );
+}
+
+/* ------------------------------- Dialog -------------------------------- */
+
+/**
+ * "Security deposit…" from the tenant's More menu: one panel per active
+ * lease, labelled by property/unit when there is more than one. A bottom
+ * sheet on phones, like the deposit action modals. Deposit actions post
+ * immediately, so this is kept apart from the lease form's Save.
+ */
+export function LeaseDepositDialog({ leases = [], tenantName = null, onClose }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Security deposit"
+        className="relative w-full sm:max-w-lg bg-white rounded-t-2xl sm:rounded-2xl shadow-xl border border-gray-100 flex flex-col max-h-[92vh]"
+      >
+        <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-gray-100">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-slate-800">Security deposit</h2>
+            {tenantName ? (
+              <p className="text-xs text-slate-500 mt-0.5 truncate">{tenantName}</p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg hover:bg-gray-100 text-slate-400"
+            aria-label="Close"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-4 space-y-3 bg-gray-50">
+          {leases.length === 0 ? (
+            <p className="text-sm text-slate-500">This tenant has no active lease.</p>
+          ) : (
+            leases.map((l) => (
+              <LeaseDepositPanel
+                key={l.id}
+                leaseId={l.id}
+                label={
+                  leases.length > 1
+                    ? `${l.property_name || "Property"} • Unit ${l.unit_number || "?"}`
+                    : null
+                }
+              />
+            ))
+          )}
+        </div>
+        <div className="flex justify-end px-5 py-4 border-t border-gray-100">
+          <button type="button" onClick={onClose} className={cancelBtn}>
+            Close
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

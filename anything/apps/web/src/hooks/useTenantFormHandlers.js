@@ -111,6 +111,7 @@ export function useTenantFormHandlers({
             ? String(activeLease.deposit_amount)
             : "",
         original_deposit_amount: Number(activeLease.deposit_amount || 0),
+        lease_status: activeLease.status || null,
         billing_day: Number(activeLease.billing_day || 1),
         auto_renew: activeLease.auto_renew === true,
       });

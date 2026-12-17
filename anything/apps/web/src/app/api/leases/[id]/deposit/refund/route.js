@@ -13,6 +13,7 @@ import {
   parseAmount,
   toNumber,
 } from "@/app/api/utils/leases/deposit";
+import { uniqueReferenceSql } from "@/app/api/utils/leases/depositApplication";
 
 /**
  * POST /api/leases/[id]/deposit/refund
@@ -109,6 +110,7 @@ export async function POST(request, { params: { id } }) {
     }
 
     const tenantName = lease.tenant_name || "Tenant";
+    // " (reference)" is appended in SQL, where the reference is decided.
     const description = note
       ? `Security deposit refund - ${tenantName} - ${note}`
       : `Security deposit refund - ${tenantName}`;
@@ -128,17 +130,7 @@ export async function POST(request, { params: { id } }) {
              AND status = 'active'
              AND ${depositBalanceSql("$2::int", "$1::int")} >= $3::numeric
          ),
-         ref AS (
-           SELECT CASE
-             WHEN NOT EXISTS (SELECT 1 FROM transactions WHERE reference_number = $4::text)
-               THEN $4::text
-             ELSE $4::text || '-' || (
-               SELECT COUNT(*) + 1 FROM transactions
-               WHERE reference_number = $4::text
-                  OR reference_number LIKE $4::text || '-%'
-             )::text
-           END AS r
-         ),
+         ref AS (${uniqueReferenceSql("$4::text")}),
          ins AS (
            INSERT INTO transactions (
              transaction_date, description, reference_number,
@@ -149,7 +141,7 @@ export async function POST(request, { params: { id } }) {
              approval_status, approved_by, approved_at
            )
            SELECT
-             $5::date, $6::text, ref.r,
+             $5::date, $6::text || ' (' || ref.r || ')', ref.r,
              $2::int, $7::int,
              $3::numeric, $8::text, $9::int,
              $10::int,

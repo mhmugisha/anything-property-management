@@ -115,3 +115,19 @@ export async function checkCashBankAccount(accountId) {
 
   return null;
 }
+
+/**
+ * A refund made from the deposit panel while the lease was active has the
+ * reference SD-REFUND-{lease}-{yyyymmdd}[-n]. The termination refund is
+ * SD-REFUND-{lease} (no date) and is never undone from the panel.
+ */
+export function isPanelRefundReference(reference, leaseId) {
+  return new RegExp(`^SD-REFUND-${Number(leaseId)}-\\d{8}(-\\d+)?$`).test(
+    String(reference || ""),
+  );
+}
+
+/** SQL twin of isPanelRefundReference. `col` and `lease` are SQL expressions. */
+export function panelRefundReferenceSql(col, lease) {
+  return `${col} ~ ('^SD-REFUND-' || (${lease})::text || '-[0-9]{8}(-[0-9]+)?$')`;
+}

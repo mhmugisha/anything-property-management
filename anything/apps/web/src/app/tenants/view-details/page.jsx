@@ -7,7 +7,9 @@ import { useStaffProfile } from "@/hooks/useStaffProfile";
 import AppHeader from "@/components/Shell/AppHeader";
 import { fetchJson } from "@/utils/api";
 import { formatDate } from "@/utils/formatDate";
-import LeaseDepositPanel from "@/components/Tenants/LeaseDepositPanel";
+import LeaseDepositPanel, {
+  useLeaseDeposit,
+} from "@/components/Tenants/LeaseDepositPanel";
 import {
   User,
   Phone,
@@ -104,6 +106,16 @@ export default function TenantViewDetailsPage() {
     [leases],
   );
 
+  // Deposit actually held (GL, 2200) for the lease shown. The agreed figure
+  // (leases.deposit_amount) is only shown on the lease edit form.
+  const depositQuery = useLeaseDeposit(
+    canManageTenants && currentLease?.id ? currentLease.id : null,
+  );
+  const depositHeldText =
+    currentLease && depositQuery.data
+      ? `${currentLease.currency || "UGX"} ${formatCurrencyLocal(depositQuery.data.held)}`
+      : null;
+
   // Fetch landlord name if we have a landlord_id from the lease
   const landlordId = currentLease?.landlord_id || null;
   const landlordQuery = useQuery({
@@ -143,9 +155,7 @@ export default function TenantViewDetailsPage() {
     const monthlyRent = currentLease?.monthly_rent
       ? `${currentLease.currency || "UGX"} ${formatCurrencyLocal(currentLease.monthly_rent)}`
       : "—";
-    const deposit = currentLease?.deposit_amount
-      ? `${currentLease.currency || "UGX"} ${formatCurrencyLocal(currentLease.deposit_amount)}`
-      : "—";
+    const deposit = depositHeldText || "—";
 
     const html = `<!doctype html>
 <html>
@@ -213,7 +223,7 @@ export default function TenantViewDetailsPage() {
       <div><div class="field-label">Start Date</div><div class="field-value">${escapeHtml(leaseStart)}</div></div>
       <div><div class="field-label">End Date</div><div class="field-value">${escapeHtml(leaseEnd)}</div></div>
       <div><div class="field-label">Monthly Rent</div><div class="field-value">${escapeHtml(monthlyRent)}</div></div>
-      <div><div class="field-label">Security Deposit</div><div class="field-value">${escapeHtml(deposit)}</div></div>
+      <div><div class="field-label">Deposit held</div><div class="field-value">${escapeHtml(deposit)}</div></div>
     </div>
   </div>
 </body>
@@ -474,12 +484,8 @@ export default function TenantViewDetailsPage() {
                       icon={<DollarSign className="w-3 h-3" />}
                     />
                     <ReadOnlyField
-                      label="Security Deposit"
-                      value={
-                        currentLease.deposit_amount
-                          ? `${currentLease.currency || "UGX"} ${formatCurrencyLocal(currentLease.deposit_amount)}`
-                          : null
-                      }
+                      label="Deposit held"
+                      value={depositHeldText}
                       icon={<DollarSign className="w-3 h-3" />}
                     />
                   </div>
