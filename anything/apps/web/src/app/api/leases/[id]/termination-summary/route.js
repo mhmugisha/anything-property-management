@@ -6,7 +6,10 @@ import {
 } from "@/app/api/utils/accounting";
 import { loadDepositEligibleInvoices } from "@/app/api/utils/leases/depositApplication";
 import { proposeDepositApplications } from "@/utils/depositAllocation";
-import { loadPreTerminationUnpaidInvoices } from "@/app/api/utils/leases/terminationSettlement";
+import {
+  loadLaterPaidInvoices,
+  loadPreTerminationUnpaidInvoices,
+} from "@/app/api/utils/leases/terminationSettlement";
 
 function toNumber(v) {
   const n = Number(v);
@@ -88,6 +91,11 @@ export async function GET(request, { params: { id } }) {
       termYM,
     );
 
+    // Invoices after the termination month with money on them: they block
+    // ending the lease from this date (end-lease refuses too) until the
+    // payments are reversed.
+    const laterPaidInvoices = await loadLaterPaidInvoices(leaseId, termYM);
+
     // Same helpers end-lease uses, so the preview shows exactly what will be
     // settled: the deposit still held for this lease (net of any prior
     // refund/forfeiture) and the tenant's prepayment balance at this lease's
@@ -160,6 +168,7 @@ export async function GET(request, { params: { id } }) {
       auto_void_invoices: autoVoidInvoices,
       auto_void_count: autoVoidInvoices.length,
       auto_void_total: autoVoidInvoices.reduce((s, r) => s + r.outstanding, 0),
+      later_paid_invoices: laterPaidInvoices,
       pre_term_invoices: preTermInvoices,
       pre_term_count: preTermInvoices.length,
       pre_term_outstanding: preTermInvoices.reduce(

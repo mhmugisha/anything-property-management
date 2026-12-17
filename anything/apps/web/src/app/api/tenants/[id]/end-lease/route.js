@@ -18,10 +18,16 @@ import {
   loadDepositEligibleInvoices,
 } from "@/app/api/utils/leases/depositApplication";
 import {
+  laterPaidWhere,
+  loadLaterPaidInvoices,
   loadPreTerminationUnpaidInvoices,
   preTerminationUnpaidWhere,
   propertyCreditSql,
 } from "@/app/api/utils/leases/terminationSettlement";
+import {
+  laterPaidMessage,
+  laterPaidSummaryText,
+} from "@/utils/terminationLaterPaid";
 import { checkDepositApplications } from "@/utils/depositAllocation";
 import {
   checkTerminationSettlement,
@@ -47,6 +53,8 @@ const REFUND_ACCOUNT_CODES = ["1110", "1120"];
 
 // What to tell the user when an in-transaction guard rolls everything back.
 const GUARD_MESSAGES = {
+  end_lease_later_paid:
+    "A month after the termination date now has money on it (a payment was applied while you were working). Reverse that payment first (Payments → reverse), then terminate again.",
   end_lease_deposit:
     "The deposit changed while you were working. Reload and try again.",
   apply:
@@ -180,6 +188,21 @@ export async function POST(request, { params: { id } }) {
     }
 
     const leaseId = Number(lease.id);
+
+    // A backdated termination must not leave money on a later month: block
+    // and point to the payments to reverse (unpaid later months are still
+    // auto-voided below).
+    const laterPaidInvoices = await loadLaterPaidInvoices(leaseId, termYM);
+    if (laterPaidInvoices.length > 0) {
+      return Response.json(
+        {
+          error: `${laterPaidMessage(terminationDate)} ${laterPaidSummaryText(laterPaidInvoices)}`,
+          code: "termination_later_paid",
+          later_paid_invoices: laterPaidInvoices,
+        },
+        { status: 409 },
+      );
+    }
 
     // Credit is scoped to the property of the lease being ended.
     const leasePropertyRows = lease.unit_id
@@ -431,6 +454,19 @@ export async function POST(request, { params: { id } }) {
         ]),
       );
     }
+
+    // No invoice after the termination month may have money on it (one paid
+    // in the meantime still blocks).
+    ops.push(
+      sql(
+        guardSql(
+          `NOT EXISTS (SELECT 1 FROM invoices i WHERE ${laterPaidWhere("$1::int", "$2::int")})`,
+          "end_lease_later_paid",
+          "$1::int",
+        ),
+        [leaseId, termYM],
+      ),
+    );
 
     // Re-check the deposit inside the transaction, after the lock: the lease
     // is still active and the deposit held is exactly what every amount
@@ -727,6 +763,19 @@ export async function POST(request, { params: { id } }) {
       const statusRows = await sql`SELECT status FROM leases WHERE id = ${leaseId} LIMIT 1`;
       if (statusRows?.[0]?.status !== "active") {
         return Response.json({ error: "Lease already ended" }, { status: 409 });
+      }
+      if (depositGuardLabel(txError) === "end_lease_later_paid") {
+        const nowLaterPaid = await loadLaterPaidInvoices(leaseId, termYM);
+        return Response.json(
+          {
+            error: nowLaterPaid.length
+              ? `${laterPaidMessage(terminationDate)} ${laterPaidSummaryText(nowLaterPaid)}`
+              : GUARD_MESSAGES.end_lease_later_paid,
+            code: "termination_later_paid",
+            later_paid_invoices: nowLaterPaid,
+          },
+          { status: 409 },
+        );
       }
       const label = depositGuardLabel(txError);
       const message =

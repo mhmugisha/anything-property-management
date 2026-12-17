@@ -15,6 +15,10 @@ import {
   checkTerminationSettlement,
   splitCredit,
 } from "@/utils/terminationSettlement";
+import {
+  laterPaidMessage,
+  laterPaidPaymentLine,
+} from "@/utils/terminationLaterPaid";
 
 function fmt(n) {
   return new Intl.NumberFormat("en-UG", {
@@ -303,9 +307,15 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
     : settlement.credit.problems[0] || null;
   const invoiceStepError = settlement.invoices.problems[0] || null;
 
+  // Later months with money on them block ending from this date.
+  const laterPaidInvoices = summary?.later_paid_invoices || [];
+  const laterPaidBlocked = laterPaidInvoices.length > 0;
+
   // What is still missing on the current step (blocks Next / Finish).
   const stepError =
-    currentStepName === "deposit"
+    currentStepName === "termination_date" && laterPaidBlocked
+      ? "Reverse the payments on the later months first, or choose a later termination date."
+      : currentStepName === "deposit"
       ? depositStepError
       : currentStepName === "pre_term_invoices"
         ? invoiceStepError
@@ -448,6 +458,45 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
                       className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-300"
                     />
                   </div>
+
+                  {laterPaidBlocked && (
+                    <div className="rounded-xl bg-rose-50 border border-rose-300 p-4 text-sm text-rose-800 space-y-3">
+                      <div className="flex items-start gap-1.5 font-medium">
+                        <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                        <span>{laterPaidMessage(terminationDate)}</span>
+                      </div>
+                      <ul className="space-y-2">
+                        {laterPaidInvoices.map((inv) => (
+                          <li
+                            key={inv.id}
+                            className="rounded-lg bg-white/70 border border-rose-200 px-3 py-2"
+                          >
+                            <div className="font-medium text-rose-900">
+                              {inv.label}
+                            </div>
+                            <div className="text-xs text-rose-700">
+                              Amount UGX {fmt(inv.amount)} · applied UGX{" "}
+                              {fmt(inv.applied)}
+                            </div>
+                            {(inv.payments || []).length > 0 ? (
+                              <ul className="mt-1 space-y-0.5 text-xs text-rose-800">
+                                {inv.payments.map((p) => (
+                                  <li key={p.allocation_id} className="break-words">
+                                    {laterPaidPaymentLine(p)}
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <div className="mt-1 text-xs text-rose-700">
+                                Marked paid with no live payment listed — check
+                                this invoice in Payments.
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                   {summary && (
                     <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-sm">
@@ -1108,6 +1157,7 @@ export default function TerminationModal({ tenantId, leaseId, tenantName, onClos
               onClick={handleSubmit}
               disabled={
                 endLeaseMutation.isPending ||
+                laterPaidBlocked ||
                 isLoading ||
                 summaryQuery.isError ||
                 !settlement.ok ||
