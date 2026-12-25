@@ -14,6 +14,7 @@ import { useReportsLookups } from "@/hooks/useReportsLookups";
 import { usePaymentNote } from "@/hooks/usePaymentNote";
 import { formatCurrencyUGX } from "@/utils/formatCurrencyUGX";
 import { formatDate } from "@/utils/formatters";
+import { kampalaMonthRange, kampalaToday } from "@/utils/kampalaDates";
 import { Printer } from "lucide-react";
 
 function monthLabel(year, month) {
@@ -118,12 +119,9 @@ export default function PaymentNotePage() {
   const canViewReports = staffQuery.data?.permissions?.reports === true;
 
   const now = useMemo(() => new Date(), []);
-  const defaultDocDate = useMemo(() => now.toISOString().slice(0, 10), [now]);
-  const defaultFrom = useMemo(() => {
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    return start.toISOString().slice(0, 10);
-  }, [now]);
-  const defaultTo = useMemo(() => now.toISOString().slice(0, 10), [now]);
+  const defaultDocDate = useMemo(() => kampalaToday(now), [now]);
+  const defaultFrom = useMemo(() => kampalaMonthRange(now).from, [now]);
+  const defaultTo = useMemo(() => kampalaToday(now), [now]);
 
   const [docDate, setDocDate] = useState(defaultDocDate);
   const [landlordId, setLandlordId] = useState("");

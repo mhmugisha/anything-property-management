@@ -7,6 +7,8 @@ import DatePopoverInput from "@/components/DatePopoverInput";
 import { formatDate } from "@/utils/formatters";
 import { downloadCsv } from "@/utils/downloadCsv";
 import { formatCurrencyUGX } from "@/utils/formatCurrency";
+import { param, useUrlState } from "@/hooks/useUrlState";
+import { kampalaMonthRange, kampalaToday } from "@/utils/kampalaDates";
 import { useCanRecordPayments } from "@/hooks/useCanRecordPayments";
 import { formatPaymentMethod } from "@/utils/paymentMethod";
 
@@ -14,16 +16,19 @@ export function TenantReadOnlyView({ selectedTenant }) {
   const canRecordPayments = useCanRecordPayments();
   const printRef = useRef(null);
   const autoRangeAppliedRef = useRef(null);
-  const [from, setFrom] = useState(() => {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    return start.toISOString().slice(0, 10);
+  // Full-history range for a tenant whose lease has ended (see below).
+  const [autoRange, setAutoRange] = useState(null);
+  const tenantAutoRange =
+    autoRange?.tenantId === selectedTenant?.id ? autoRange : null;
+
+  // Only dates the user picks are in the URL, and they always win. The
+  // defaults, including the full-history range, never go in the URL.
+  const [{ from, to }, setDates] = useUrlState({
+    from: param.date(() => tenantAutoRange?.from ?? kampalaMonthRange().from),
+    to: param.date(() => tenantAutoRange?.to ?? kampalaMonthRange().to),
   });
-  const [to, setTo] = useState(() => {
-    const now = new Date();
-    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-    return end.toISOString().slice(0, 10);
-  });
+  const setFrom = useCallback((v) => setDates({ from: v }), [setDates]);
+  const setTo = useCallback((v) => setDates({ to: v }), [setDates]);
 
   const statementQuery = useQuery({
     queryKey: ["reports", "tenantStatement", selectedTenant?.id, from, to],
@@ -44,8 +49,8 @@ export function TenantReadOnlyView({ selectedTenant }) {
   }, [selectedTenant?.id]);
 
   // Terminated tenants have no current-month activity, so the default
-  // month range would show an empty statement. Widen to full history once
-  // per tenant; manual date changes afterwards are left alone.
+  // month range would show an empty statement. Widen the default to full
+  // history once per tenant. Dates from the URL are not affected.
   useEffect(() => {
     if (!statement || !selectedTenant?.id) return;
     if (autoRangeAppliedRef.current === selectedTenant.id) return;
@@ -58,22 +63,16 @@ export function TenantReadOnlyView({ selectedTenant }) {
     );
     const latest = sorted[0];
 
-    console.log("auto-range debug", {
-      tenantId: selectedTenant?.id,
-      leasesCount: leasesList.length,
-      latestStatus: latest?.status,
-      latestStart: latest?.start_date,
-      alreadyApplied: autoRangeAppliedRef.current,
-    });
-
     if (latest && latest.status === "ended") {
       const startYmd = latest.start_date
         ? String(latest.start_date).slice(0, 10)
         : null;
-      const todayYmd = new Date().toISOString().slice(0, 10);
       if (startYmd) {
-        setFrom(startYmd);
-        setTo(todayYmd);
+        setAutoRange({
+          tenantId: selectedTenant.id,
+          from: startYmd,
+          to: kampalaToday(),
+        });
       }
       autoRangeAppliedRef.current = selectedTenant.id;
     }

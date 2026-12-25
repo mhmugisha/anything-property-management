@@ -1,14 +1,13 @@
 import { useState, useEffect, useMemo } from "react";
+import { kampalaMonthRange, kampalaToday } from "@/utils/kampalaDates";
 
 export function usePaymentFilters() {
   const [search, setSearch] = useState("");
 
   const now = useMemo(() => new Date(), []);
-  const defaultFrom = useMemo(() => {
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    return start.toISOString().slice(0, 10);
-  }, [now]);
-  const defaultTo = useMemo(() => now.toISOString().slice(0, 10), [now]);
+  const defaultFrom = useMemo(() => kampalaMonthRange(now).from, [now]);
+  // Today, not month end: the payment forms use this as the payment date.
+  const defaultTo = useMemo(() => kampalaToday(now), [now]);
 
   const [from, setFrom] = useState(defaultFrom);
   const [to, setTo] = useState(defaultTo);

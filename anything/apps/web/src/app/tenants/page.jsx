@@ -35,6 +35,12 @@ import { LeaseDepositDialog } from "@/components/Tenants/LeaseDepositPanel";
 import { useLeaseOptions } from "@/hooks/useLeaseOptions";
 import { useTenantFormHandlers } from "@/hooks/useTenantFormHandlers";
 import {
+  param,
+  useDebouncedUrlText,
+  useUrlState,
+} from "@/hooks/useUrlState";
+import { tenantSidebarPatch } from "@/utils/tenantSidebar";
+import {
   INITIAL_TENANT,
   INITIAL_LEASE,
   isDepositReduction,
@@ -43,6 +49,29 @@ import {
 import { fetchJson } from "@/utils/api";
 
 const ALL_VALUE = "all";
+
+// Page state kept in the URL, so a refresh restores it.
+const URL_SCHEMA = {
+  landlord: param.int(null, { min: 1, allow: [ALL_VALUE] }),
+  property: param.int(null, { min: 1, allow: [ALL_VALUE] }),
+  tenant: param.int(null, { min: 1 }),
+  q: param.string(""),
+  archived: param.bool(false),
+  flagged: param.bool(false),
+  // Statement dates. TenantReadOnlyView reads and sets them; they are listed
+  // here so this page can clear them when the tenant changes.
+  from: param.date(),
+  to: param.date(),
+  // ?new=1 opens the New Tenant form (dashboard link).
+  new: param.bool(false),
+};
+
+const CLEAR_TENANT = {
+  tenant: undefined,
+  from: undefined,
+  to: undefined,
+  new: undefined,
+};
 
 function ConfirmDialog({
   open,
@@ -89,14 +118,44 @@ export default function TenantsPage() {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const [selectedLandlordId, setSelectedLandlordId] = useState(null);
-  const [selectedPropertyId, setSelectedPropertyId] = useState(null);
+  const [urlState, setUrlState, { invalid: invalidParams }] =
+    useUrlState(URL_SCHEMA);
+  const {
+    landlord: selectedLandlordId,
+    property: selectedPropertyId,
+    tenant: selectedTenantId,
+    archived: showArchived,
+    flagged: showFlaggedOnly,
+  } = urlState;
 
-  const [search, setSearch] = useState("");
-  const [selectedTenantId, setSelectedTenantId] = useState(null);
+  const [search, setSearch, resetSearch] = useDebouncedUrlText(
+    urlState.q,
+    (q) => setUrlState({ q }),
+  );
 
-  const [showArchived, setShowArchived] = useState(false);
-  const [showFlaggedOnly, setShowFlaggedOnly] = useState(false);
+  const setShowArchived = useCallback(
+    (archived) => setUrlState({ archived }),
+    [setUrlState],
+  );
+  const setShowFlaggedOnly = useCallback(
+    (flagged) => setUrlState({ flagged }),
+    [setUrlState],
+  );
+
+  // Changing tenant adds a history entry, so Back returns to the previous
+  // one. The statement dates belong to a tenant, so they go with it.
+  const setSelectedTenantId = useCallback(
+    (id) => {
+      if (id && Number(id) === selectedTenantId) return;
+      setUrlState(
+        id
+          ? { ...CLEAR_TENANT, tenant: Number(id) }
+          : { ...CLEAR_TENANT, new: urlState.new },
+        { push: true },
+      );
+    },
+    [setUrlState, selectedTenantId, urlState.new],
+  );
 
   const [isCreating, setIsCreating] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -173,7 +232,7 @@ export default function TenantsPage() {
     setActionSuccess(false);
     setGlobalSearch("");
     setGlobalSearchOpen(false);
-  }, []);
+  }, [setSelectedTenantId]);
 
   const canManageTenants = staffQuery.data?.permissions?.tenants === true;
   // Only admins create live leases outside the new-tenant flow (assign a unit
@@ -473,30 +532,36 @@ export default function TenantsPage() {
   );
 
   const onSelectLandlord = useCallback((landlordId) => {
-    setSelectedLandlordId(landlordId);
-    setSelectedPropertyId(null);
-    setSelectedTenantId(null);
+    setUrlState({
+      ...CLEAR_TENANT,
+      landlord: landlordId,
+      property: undefined,
+      q: undefined,
+      archived: undefined,
+      flagged: undefined,
+    });
+    resetSearch();
     setIsCreating(false);
     setIsEditing(false);
-    setSearch("");
     setTenantForm(INITIAL_TENANT);
     setLeaseForm(INITIAL_LEASE);
-    setShowArchived(false);
-    setShowFlaggedOnly(false);
     setActionError(null);
     setActionSuccess(false);
-  }, []);
+  }, [setUrlState, resetSearch]);
 
   const onSelectProperty = useCallback((propertyId) => {
-    setSelectedPropertyId(propertyId);
-    setSelectedTenantId(null);
+    setUrlState({
+      ...CLEAR_TENANT,
+      property: propertyId,
+      q: undefined,
+      archived: undefined,
+    });
+    resetSearch();
     setIsCreating(false);
     setIsEditing(false);
-    setSearch("");
-    setShowArchived(false);
     setActionError(null);
     setActionSuccess(false);
-  }, []);
+  }, [setUrlState, resetSearch]);
 
   const closeConfirm = useCallback(() => {
     setConfirmState({
@@ -558,6 +623,7 @@ export default function TenantsPage() {
   }, [
     selectedTenantId,
     archiveTenantMutation,
+    setShowArchived,
     openConfirm,
     closeConfirm,
     markSuccess,
@@ -638,7 +704,8 @@ export default function TenantsPage() {
       action: () => {
         deleteTenantMutation.mutate(selectedTenantId, {
           onSuccess: () => {
-            setSelectedTenantId(null);
+            // Replace, so Back does not return to a deleted tenant.
+            setUrlState(CLEAR_TENANT);
             setIsCreating(false);
             setIsEditing(false);
             closeConfirm();
@@ -655,9 +722,67 @@ export default function TenantsPage() {
   }, [
     selectedTenantId,
     deleteTenantMutation,
+    setUrlState,
     openConfirm,
     closeConfirm,
     markSuccess,
+  ]);
+
+  // Back / Forward can change the tenant while a form or dialog is open.
+  // Close them, so one tenant's details can't be saved against another.
+  const previousTenantIdRef = useRef(selectedTenantId);
+  useEffect(() => {
+    if (previousTenantIdRef.current === selectedTenantId) return;
+    previousTenantIdRef.current = selectedTenantId;
+    setIsEditing(false);
+    if (selectedTenantId) setIsCreating(false);
+    setShowTerminationModal(false);
+    setShowDepositDialog(false);
+    closeConfirm();
+  }, [selectedTenantId, closeConfirm]);
+
+  // A tenant id in the URL that is malformed or doesn't exist: drop it and
+  // show the normal empty state. (A failed request is not "doesn't exist".)
+  const tenantParamIsBad =
+    invalidParams.includes("tenant") ||
+    (!!selectedTenantId &&
+      tenantDetailQuery.isSuccess &&
+      !tenantDetailQuery.data);
+  useEffect(() => {
+    if (tenantParamIsBad) {
+      setUrlState({ tenant: undefined, from: undefined, to: undefined });
+    }
+  }, [tenantParamIsBad, setUrlState]);
+
+  // Make the sidebar show a tenant opened from a link (/tenants?tenant=425)
+  // or from the global search with nothing chosen in the sidebar.
+  const linkedTenantIdRef = useRef(selectedTenantId);
+  useEffect(() => {
+    if (!selectedTenantId || !selectedTenant || !leasesQuery.data) return;
+
+    // Only once for the tenant the page was opened on, so the "Show
+    // archived" box can still be unticked afterwards.
+    const isLinkedTenant = linkedTenantIdRef.current === selectedTenantId;
+    linkedTenantIdRef.current = null;
+    const nothingChosen = !selectedLandlordId && !selectedPropertyId;
+    if (!isLinkedTenant && !nothingChosen) return;
+
+    const patch = tenantSidebarPatch({
+      tenant: selectedTenant,
+      leases: leasesQuery.data,
+      landlord: selectedLandlordId,
+      property: selectedPropertyId,
+      archived: showArchived,
+    });
+    if (Object.keys(patch).length > 0) setUrlState(patch);
+  }, [
+    selectedTenantId,
+    selectedTenant,
+    leasesQuery.data,
+    selectedLandlordId,
+    selectedPropertyId,
+    showArchived,
+    setUrlState,
   ]);
 
   /* ========== RENDER ========== */
@@ -784,7 +909,9 @@ export default function TenantsPage() {
           showArchived={showArchived}
           onToggleShowArchived={setShowArchived}
           flaggedTenantIds={flaggedTenantIds}
-          showFlaggedOnly={showFlaggedOnly}
+          // The checkbox is hidden when nothing is flagged, so ?flagged=1
+          // must not filter then: there would be no way to turn it off.
+          showFlaggedOnly={showFlaggedOnly && flaggedTenantIds.size > 0}
           onToggleShowFlaggedOnly={setShowFlaggedOnly}
           onPrefetchProperty={prefetchTenantsForProperty}
         />
