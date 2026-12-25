@@ -1,5 +1,9 @@
 import sql from "@/app/api/utils/sql";
 import { requirePermissionOrManager } from "@/app/api/utils/staff";
+import {
+  isManagerScoped,
+  isTenantInManagerScope,
+} from "@/app/api/utils/managerScope";
 
 function toNumber(v) {
   if (v === null || v === undefined || v === "") return null;
@@ -13,6 +17,26 @@ function parseDate(v) {
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 }
 
+/**
+ * Portfolio Managers may only change promises of tenants at their own
+ * properties. Returns the error response to send, or null to continue.
+ */
+async function managerScopeError(perm, promiseId) {
+  if (!isManagerScoped(perm.staff)) return null;
+
+  const rows = await sql(
+    `SELECT tenant_id FROM payment_promises WHERE id = $1`,
+    [promiseId],
+  );
+  if (!rows.length) {
+    return Response.json({ error: "Promise not found" }, { status: 404 });
+  }
+  if (!(await isTenantInManagerScope(perm, Number(rows[0].tenant_id)))) {
+    return Response.json({ error: "Forbidden" }, { status: 403 });
+  }
+  return null;
+}
+
 export async function PUT(request, { params }) {
   const perm = await requirePermissionOrManager(request, "tenants");
   if (!perm.ok) return Response.json(perm.body, { status: perm.status });
@@ -22,6 +46,9 @@ export async function PUT(request, { params }) {
     if (!id) {
       return Response.json({ error: "Invalid promise id" }, { status: 400 });
     }
+
+    const scopeError = await managerScopeError(perm, id);
+    if (scopeError) return scopeError;
 
     const body = await request.json().catch(() => ({}));
 
@@ -122,6 +149,9 @@ export async function DELETE(request, { params }) {
     if (!id) {
       return Response.json({ error: "Invalid promise id" }, { status: 400 });
     }
+
+    const scopeError = await managerScopeError(perm, id);
+    if (scopeError) return scopeError;
 
     const rows = await sql(
       `DELETE FROM payment_promises WHERE id = $1 RETURNING id`,

@@ -1,5 +1,6 @@
 import sql from "@/app/api/utils/sql";
 import { requirePermissionOrManager } from "@/app/api/utils/staff";
+import { filterTenantIdsToManagerScope } from "@/app/api/utils/managerScope";
 
 export async function GET(request) {
   const perm = await requirePermissionOrManager(request, "tenants");
@@ -13,7 +14,7 @@ export async function GET(request) {
       return Response.json({ latest_by_tenant: {} });
     }
 
-    const tenantIds = Array.from(
+    const requestedIds = Array.from(
       new Set(
         raw
           .split(",")
@@ -21,6 +22,9 @@ export async function GET(request) {
           .filter((n) => Number.isFinite(n) && n > 0),
       ),
     );
+
+    // Portfolio Managers: ids outside their own properties are dropped.
+    const tenantIds = await filterTenantIdsToManagerScope(perm, requestedIds);
 
     if (tenantIds.length === 0) {
       return Response.json({ latest_by_tenant: {} });

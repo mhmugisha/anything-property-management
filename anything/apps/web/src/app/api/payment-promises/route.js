@@ -3,6 +3,7 @@ import {
   requirePermission,
   requirePermissionOrManager,
 } from "@/app/api/utils/staff";
+import { isTenantInManagerScope } from "@/app/api/utils/managerScope";
 
 function toNumber(v) {
   if (v === null || v === undefined || v === "") return null;
@@ -42,6 +43,11 @@ export async function GET(request) {
     const tenantId = toNumber(searchParams.get("tenant_id"));
     if (!tenantId) {
       return Response.json({ error: "tenant_id is required" }, { status: 400 });
+    }
+
+    // Portfolio Managers: only tenants at their own properties.
+    if (!(await isTenantInManagerScope(perm, tenantId))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const rows = await sql(
@@ -99,6 +105,11 @@ export async function POST(request) {
     }
     if (!comment) {
       return Response.json({ error: "comment is required" }, { status: 400 });
+    }
+
+    // Portfolio Managers: only tenants at their own properties.
+    if (!(await isTenantInManagerScope(perm, tenantId))) {
+      return Response.json({ error: "Forbidden" }, { status: 403 });
     }
 
     const rows = await sql(
